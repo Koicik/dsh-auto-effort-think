@@ -14,6 +14,11 @@ export const DEFAULT_CONFIG = {
   auxPurposes: ['session-title', 'compaction', 'auto-review'],
   auxLevel: 'low',
   trace: false,
+  learnEnabled: true,
+  learnMinSamples: 20,
+  learnRetryRatio: 0.35,
+  learnMaxShift: 1,
+  learnMaxSamples: 500,
 };
 
 /**
@@ -33,6 +38,16 @@ export const Config = z.object({
   auxLevel: z.string().default(DEFAULT_CONFIG.auxLevel).volatile(),
   /** Diagnostic stderr trace of each decision; off by default. */
   trace: z.boolean().default(DEFAULT_CONFIG.trace).volatile(),
+  /** Whether local preference learning is active. */
+  learnEnabled: z.boolean().default(DEFAULT_CONFIG.learnEnabled).volatile(),
+  /** Samples in one bucket before learning activates. */
+  learnMinSamples: z.number().step(1).min(0).default(DEFAULT_CONFIG.learnMinSamples).volatile(),
+  /** Retry share in a bucket that triggers an upward shift. */
+  learnRetryRatio: z.number().min(0).max(1).default(DEFAULT_CONFIG.learnRetryRatio).volatile(),
+  /** Cap on the learning upward shift, in levels. */
+  learnMaxShift: z.number().step(1).min(0).max(3).default(DEFAULT_CONFIG.learnMaxShift).volatile(),
+  /** Rolling cap on stored local samples. */
+  learnMaxSamples: z.number().step(1).min(0).default(DEFAULT_CONFIG.learnMaxSamples).volatile(),
 });
 
 /** Normalize one plain (already unwrapped) config onto the defaults. */
@@ -43,6 +58,17 @@ export function normalizeConfig(plain) {
     : [...DEFAULT_CONFIG.auxPurposes];
   cfg.trace = cfg.trace === true;
   cfg.auxDowngrade = cfg.auxDowngrade !== false;
+  cfg.learnEnabled = cfg.learnEnabled !== false;
+  const clampInt = (value, min, max, fallback) => {
+    const n = Number.parseInt(value, 10);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  };
+  cfg.learnMinSamples = clampInt(cfg.learnMinSamples, 0, 1000, DEFAULT_CONFIG.learnMinSamples);
+  cfg.learnMaxShift = clampInt(cfg.learnMaxShift, 0, 3, DEFAULT_CONFIG.learnMaxShift);
+  cfg.learnMaxSamples = clampInt(cfg.learnMaxSamples, 10, 10000, DEFAULT_CONFIG.learnMaxSamples);
+  const ratio = Number(cfg.learnRetryRatio);
+  cfg.learnRetryRatio = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : DEFAULT_CONFIG.learnRetryRatio;
   return cfg;
 }
 

@@ -11,6 +11,8 @@
 
 export const AUTO = 'auto';
 
+import { bucketShift } from './learner.js';
+
 /** Selector label for the appended `auto` mask. */
 const EFFORT_NAMES = { auto: 'Auto' };
 
@@ -20,13 +22,13 @@ const ORDER = ['off', 'low', 'medium', 'high', 'xhigh', 'max'];
 /** Signals that point to a hard, multi-factor task. */
 const XHIGH_PATTERNS = [
   /架构/, /方案/, /权衡/, /利弊/, /根因/, /泄漏/, /死锁/, /并发/, /选型/, /多方案/, /取舍/, /瓶颈/, /重新设计/, /改造/, /可行性/,
-  /architecture/i, /design/i, /trade-?off/i, /root.?cause/i, /leak/i, /deadlock/i, /concurrency/i, /bottleneck/i, /feasibility/i, /selection/i, /redesign/i,
+  /\barchitecture\b/i, /\bdesign\b/i, /\btrade-?off\b/i, /\broot.?cause\b/i, /\bleak\b/i, /\bdeadlock\b/i, /\bconcurrency\b/i, /\bbottleneck\b/i, /\bfeasibility\b/i, /\bselection\b/i, /\bredesign\b/i,
 ];
 
 /** Signals that point to an analysis / debugging / coding task. */
 const HIGH_PATTERNS = [
   /为什么/, /原因/, /分析/, /报错/, /原理/, /代码/, /实现/, /重构/, /对比/, /区别/, /配置/, /调试/, /优化/, /排查/, /异常/, /怎么回事/, /堆栈/, /跑不通/, /帮我看/, /解释/, /哪个好/, /崩/,
-  /why/i, /reason/i, /analy[sz]e/i, /error/i, /bug/i, /code/i, /implement/i, /refactor/i, /compare/i, /difference/i, /debug/i, /config/i, /optimize/i, /exception/i, /issue/i, /problem/i, /explain/i, /crash/i, /stack/i,
+  /\bwhy\b/i, /\breason\b/i, /\banaly[sz]e\b/i, /\berror\b/i, /\bbug\b/i, /\bcode\b/i, /\bimplement\b/i, /\brefactor\b/i, /\bcompare\b/i, /\bdifference\b/i, /\bdebug\b/i, /\bconfig\b/i, /\boptimize\b/i, /\bexception\b/i, /\bissue\b/i, /\bproblem\b/i, /\bexplain\b/i, /\bcrash\b/i, /\bstack\b/i,
 ];
 
 /** Escalation index of a level, or `-1` when it is not a depth level. */
@@ -142,6 +144,36 @@ export function isFollowup(text) {
 }
 
 /**
+ * Classify one text into a rule level plus a learning bucket.
+ * Buckets: `followup` (kept on the route default, not learned), `xhigh`,
+ * `high`, `plain`.
+ * @param {string|undefined} text
+ * @returns {{ level: string|undefined, bucket: string }}
+ */
+export function classify(text) {
+  const t = typeof text === 'string' ? text : '';
+  if (isFollowup(t)) return { level: undefined, bucket: 'followup' };
+  const level = ruleLevel(t);
+  const bucket = level === 'xhigh' ? 'xhigh' : level === 'high' ? 'high' : 'plain';
+  return { level, bucket };
+}
+
+/**
+ * Move a picked level up by `shift` slots within the declared depth order.
+ * A non-positive shift or an unknown level is returned untouched.
+ * @param {readonly string[]} depths ordered declared depths
+ * @param {string} level current level
+ * @param {number} shift upward slots
+ * @returns {string}
+ */
+function shiftUp(depths, level, shift) {
+  if (!(shift > 0)) return level;
+  const idx = depths.indexOf(level);
+  if (idx < 0) return level;
+  return depths[Math.min(depths.length - 1, idx + shift)];
+}
+
+/**
  * Decide the effort one request should carry.
  *
  * Rules in order:
@@ -160,7 +192,7 @@ export function isFollowup(text) {
  * @param {object} cfg normalized plugin config
  * @returns {string|undefined} level to send, or undefined to leave the request alone
  */
-export function resolveCallEffort({ requested, purpose, isSubagent, efforts, defaultEffort, text }, cfg) {
+export function resolveCallEffort({ requested, purpose, isSubagent, efforts, defaultEffort, text, samples }, cfg) {
   const depths = depthLevels(efforts);
   if (depths.length === 0) return undefined;
 
@@ -187,5 +219,16 @@ export function resolveCallEffort({ requested, purpose, isSubagent, efforts, def
   // A bare follow-up leans on the previous turn; keep the route default rather
   // than parking it at the cheapest depth.
   if (isFollowup(text)) return fallback;
-  return clampEffort(ruleLevel(text), depths, fallback);
+
+  const { level: rule, bucket } = classify(text);
+  let shift = 0;
+  if (cfg.learnEnabled !== false) {
+    shift = bucketShift(samples, bucket, {
+      minSamples: cfg.learnMinSamples,
+      retryRatio: cfg.learnRetryRatio,
+      maxShift: cfg.learnMaxShift,
+    });
+  }
+  const base = clampEffort(rule, depths, fallback);
+  return shiftUp(depths, base, shift);
 }

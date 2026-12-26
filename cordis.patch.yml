@@ -11,3 +11,8 @@
           - auto-review
         auxLevel: low
         trace: false
+        learnEnabled: true
+        learnMinSamples: 20
+        learnRetryRatio: 0.35
+        learnMaxShift: 1
+        learnMaxSamples: 500

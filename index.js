@@ -24,7 +24,8 @@
 import { appendFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { resolveCallEffort, withAutoEffort } from './src/policy.js';
+import { AUTO, classify, resolveCallEffort, withAutoEffort } from './src/policy.js';
+import { loadSamples, persistSamples } from './src/learn-store.js';
 import { FACADE, adapterFacade, facades } from './src/facade.js';
 import { Config, readConfig } from './src/config.js';
 
@@ -103,6 +104,23 @@ export function apply(ctx, rawConfig) {
   /** sessionId -> subagent flag; a session header does not change, so the result is cacheable. */
   const subagentCache = new Map();
 
+  /** Local learning samples (loaded from disk), pending per-turn sample not yet closed. */
+  let samples = loadSamples(config.learnMaxSamples).samples;
+  const pendingBySession = new Map();
+
+  /** Fenced/inline code carries no natural-language intent. */
+  const hasCode = (text) => typeof text === 'string' && (/```/.test(text) || /`[^`]+`/.test(text));
+
+  /** Close one pending sample: fold it into the local sample list and persist. */
+  const flushSession = (sessionId) => {
+    const pending = pendingBySession.get(sessionId);
+    if (pending === undefined) return;
+    pendingBySession.delete(sessionId);
+    samples.push(pending);
+    if (samples.length > config.learnMaxSamples) samples = samples.slice(-config.learnMaxSamples);
+    persistSamples(samples, config.learnMaxSamples);
+  };
+
   /** Session identity of one live Session. */
   const sessionIdOf = (session) => {
     const id = session?.id ?? session?.header?.id;
@@ -129,13 +147,45 @@ export function apply(ctx, rawConfig) {
     return result;
   };
 
-  // Cache the latest genuine user text per session. Injected messages are ignored.
+  // Cache the latest genuine user text per session and close pending learning
+  // samples around retries, errors, and new turns. Injected messages are ignored.
   ctx.on('session/event', (session, event) => {
-    if (!event || event.type !== 'user/message') return;
+    if (!event) return;
     const sessionId = sessionIdOf(session);
     if (sessionId === undefined) return;
-    const text = extractUserText(event);
-    if (text !== undefined) userText.set(sessionId, text);
+
+    if (event.type === 'user/message') {
+      const kind = event.data?.source?.kind;
+      if (kind === 'retry') {
+        // The user re-sent after the previous turn: mark the pending sample as retried.
+        const pending = pendingBySession.get(sessionId);
+        if (pending) pending.outcome.retry = true;
+        return;
+      }
+      if (kind === 'user') {
+        // New genuine turn: close the previous pending sample before caching new text.
+        flushSession(sessionId);
+        const text = extractUserText(event);
+        if (text !== undefined) userText.set(sessionId, text);
+      }
+      return;
+    }
+
+    if (event.type === 'turn/end') {
+      const pending = pendingBySession.get(sessionId);
+      if (pending && event.data?.reason?.kind === 'error') pending.outcome.error = true;
+      flushSession(sessionId);
+    }
+  });
+
+  // A disposed session leaves no reusable state: drop its cached text, pending
+  // sample and subagent verdict so the maps do not grow for every old session.
+  ctx.on('session/disposed', (session) => {
+    const id = sessionIdOf(session);
+    if (id === undefined) return;
+    userText.delete(id);
+    pendingBySession.delete(id);
+    subagentCache.delete(id);
   });
 
   const policyDeps = {
@@ -156,12 +206,37 @@ export function apply(ctx, rawConfig) {
         efforts: reasoning && typeof reasoning === 'object' ? reasoning.efforts : undefined,
         defaultEffort: reasoning && typeof reasoning === 'object' ? reasoning.defaultEffort : undefined,
         text,
+        samples,
       }, config);
       trace(
         'translate %s/%s purpose=%s requested=%s sub=%s -> %s',
         provider, model, String(options.purpose ?? '-'),
         String(options.reasoningEffort), String(subagent), String(level),
       );
+
+      // Record a local learning sample for the main auto path only; cheap calls
+      // and subagent turns are excluded. Outcome (retry/error) is filled back
+      // from session events before the sample is closed.
+      const learnable = config.learnEnabled !== false
+        && subagent !== true
+        && !(typeof options.purpose === 'string' && config.auxPurposes.includes(options.purpose))
+        && options.reasoningEffort === AUTO
+        && typeof text === 'string'
+        && typeof sessionId === 'string';
+      if (learnable && !pendingBySession.has(sessionId)) {
+        const { level: rule, bucket } = classify(text);
+        pendingBySession.set(sessionId, {
+          ts: Date.now(),
+          session: sessionId,
+          bucket,
+          len: text.length,
+          code: hasCode(text),
+          rule,
+          sent: level,
+          outcome: { retry: false, error: false },
+        });
+      }
+
       if (level === undefined || level === options.reasoningEffort) return options;
       return { ...options, reasoningEffort: level };
     },
@@ -213,7 +288,7 @@ export function apply(ctx, rawConfig) {
         ? reasoning.efforts.map((e) => (e !== null && typeof e === 'object' ? e.id : e))
         : [];
       const auto = resolveCallEffort({
-        requested: 'auto', efforts: reasoning?.efforts, defaultEffort: reasoning?.defaultEffort, purpose: 'agent',
+        requested: 'auto', efforts: reasoning?.efforts, defaultEffort: reasoning?.defaultEffort, purpose: 'agent', samples,
       }, config);
       const aux = resolveCallEffort({
         requested: 'auto', efforts: reasoning?.efforts, defaultEffort: reasoning?.defaultEffort, purpose: config.auxPurposes[0] ?? 'session-title',
@@ -233,6 +308,7 @@ export function apply(ctx, rawConfig) {
   });
   ctx.on('loader/volatile-update', () => {
     config = readConfig(rawConfig);
+    samples = loadSamples(config.learnMaxSamples).samples;
   });
 
   // Unload: restore every registry entry this bundle replaced.

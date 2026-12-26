@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
     /** Order right after the built-in Plugins section (15). */
     const SECTION_ORDER = 16;
 
-    const FIELDS = ['enabled', 'auxDowngrade', 'auxPurposes', 'auxLevel', 'trace'];
+    const FIELDS = ['enabled', 'auxDowngrade', 'auxPurposes', 'auxLevel', 'trace', 'learnEnabled'];
 
     const PURPOSES = [
       { id: 'session-title', label: '会话标题' },
@@ -205,7 +205,12 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dle-row' },
             h('div', { className: 'dle-row-label' }, '调试日志'),
             h('div', { className: 'dle-control' },
-              h(Switch, { checked: current.trace === true, onChange: (next) => patch('trace', next), label: '记录每条决策到调试日志（默认关）' })))),
+              h(Switch, { checked: current.trace === true, onChange: (next) => patch('trace', next), label: '记录每条决策到调试日志（默认关）' }))),
+          h('div', { className: 'dle-row' },
+            h('div', { className: 'dle-row-label' }, '本地学习'),
+            h('div', { className: 'dle-control' },
+              h(Switch, { checked: current.learnEnabled !== false, onChange: (next) => patch('learnEnabled', next), label: '按本机历史偏好微调档位（默认开）' }),
+              h('div', { className: 'dle-row-hint' }, '样本达到门槛后，对常被重发的提问上调至多一档；只作用于自动档，不覆盖手动选档、廉价调用与子代理。样本仅存本机 data 目录，删除 auto-effort-think-learn.json 即可清空。')))),
         h('div', { className: 'dle-footer' },
           h('button', { className: 'dle-btn dle-btn-primary', disabled: busy, onClick: () => void save() }, busy ? '保存中…' : '保存'),
           h('button', { className: 'dle-btn', disabled: busy, onClick: () => void reset() }, '恢复默认'),
