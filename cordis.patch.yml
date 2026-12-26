@@ -1,0 +1,13 @@
+# Mount dsh-local-effort into a DSH profile.
+- insert:
+    - id: local-effort
+      name: dsh-local-effort
+      config:
+        enabled: true
+        auxDowngrade: true
+        auxPurposes:
+          - session-title
+          - compaction
+          - auto-review
+        auxLevel: low
+        trace: false

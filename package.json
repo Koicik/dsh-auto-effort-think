@@ -1,0 +1,71 @@
+{
+  "name": "dsh-local-effort",
+  "version": "0.1.0",
+  "description": "Local-first, rule-based automatic reasoning effort for DeepSeek Harness, clamped to the model's declared vocabulary.",
+  "icon": "./icon.svg",
+  "license": "MIT",
+  "author": "Koicik",
+  "type": "module",
+  "main": "./index.js",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "reasoning-effort",
+    "thinking-level",
+    "local-rules",
+    "clamp-vocabulary",
+    "subagent",
+    "settings-page"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.0-rc.1"
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --check src/policy.js && node --check src/config.js && node --check src/facade.js",
+    "pack:check": "npm pack --dry-run"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Koicik/dsh-local-effort.git"
+  },
+  "homepage": "https://github.com/Koicik/dsh-local-effort#readme",
+  "bugs": {
+    "url": "https://github.com/Koicik/dsh-local-effort/issues"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.5"
+  }
+}
