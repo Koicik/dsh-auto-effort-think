@@ -1,5 +1,5 @@
 /**
- * Host half of `dsh-local-effort` — local-first, rule-based automatic thinking
+ * Host half of `dsh-auto-effort-think` — local-first, rule-based automatic thinking
  * depth for DeepSeek Harness.
  *
  * <h2>What this half does</h2>
@@ -18,7 +18,7 @@
  * or persist any `auto` mask: that was the failure mode of the old
  * `dsh-auto-effort`. This bundle only decorates the adapter registry.
  *
- * @module dsh-local-effort/host-plugin
+ * @module dsh-auto-effort-think/host-plugin
  */
 
 import { appendFileSync, statSync, writeFileSync } from 'node:fs';
@@ -64,7 +64,7 @@ export function apply(ctx, rawConfig) {
     const profile = typeof process.env.DSH_PROFILE === 'string' && process.env.DSH_PROFILE !== ''
       ? process.env.DSH_PROFILE
       : 'desktop';
-    return join(home, 'profiles', profile, 'data', 'local-effort-debug.log');
+    return join(home, 'profiles', profile, 'data', 'auto-effort-think-debug.log');
   };
 
   // Diagnostic log is bounded: once it reaches the cap it is reset instead of
@@ -86,7 +86,7 @@ export function apply(ctx, rawConfig) {
     if (config.trace !== true) return;
     let index = 0;
     const text = String(message).replace(/%s/g, () => String(rest[index++]));
-    const line = `[local-effort] ${text} ${rest.slice(index).map(String).join(' ')}\n`;
+    const line = `[auto-effort-think] ${text} ${rest.slice(index).map(String).join(' ')}\n`;
     try {
       process.stderr.write(line);
     } catch {
@@ -188,7 +188,7 @@ export function apply(ctx, rawConfig) {
         installed.push({ route, facade, registration });
         trace('install: wrapped route=%s', route);
       } catch (error) {
-        ctx.logger?.warn?.('[local-effort] could not wrap adapter for route %s', route, error);
+        ctx.logger?.warn?.('[auto-effort-think] could not wrap adapter for route %s', route, error);
       }
     }
   };
@@ -247,5 +247,5 @@ export function apply(ctx, rawConfig) {
       }
     }
     installed.length = 0;
-  }, 'local-effort: adapters');
+  }, 'auto-effort-think: adapters');
 }

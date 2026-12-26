@@ -1,5 +1,5 @@
 {
-  "name": "dsh-local-effort",
+  "name": "dsh-auto-effort-think",
   "version": "0.1.0",
   "description": "Local-first, rule-based automatic reasoning effort for DeepSeek Harness, clamped to the model's declared vocabulary.",
   "icon": "./icon.svg",
@@ -59,11 +59,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Koicik/dsh-local-effort.git"
+    "url": "git+https://github.com/Koicik/dsh-auto-effort-think.git"
   },
-  "homepage": "https://github.com/Koicik/dsh-local-effort#readme",
+  "homepage": "https://github.com/Koicik/dsh-auto-effort-think#readme",
   "bugs": {
-    "url": "https://github.com/Koicik/dsh-local-effort/issues"
+    "url": "https://github.com/Koicik/dsh-auto-effort-think/issues"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.5"

@@ -1,5 +1,5 @@
 /**
- * Client half of `dsh-local-effort`: a live settings form mounted on both the
+ * Client half of `dsh-auto-effort-think`: a live settings form mounted on both the
  * Plugins page row (`plugins.row.config`) and the Settings panel
  * (`settings.section`). One row config namespace backs both surfaces.
  *
@@ -9,15 +9,15 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-local-effort',
+  id: 'dsh-auto-effort-think',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
 
     /** The bundle row id; also the Host settings namespace. */
-    const ROW_ID = 'local-effort';
+    const ROW_ID = 'auto-effort-think';
     /** Settings navigation section id; paired with a label of the same id. */
-    const SECTION_ID = 'local-effort';
+    const SECTION_ID = 'auto-effort-think';
     /** Order right after the built-in Plugins section (15). */
     const SECTION_ORDER = 16;
 
@@ -228,7 +228,7 @@ window.__ModuleLoader__.load({
       // Plugins page row: the row owner passes the form directly.
       slots.inject('plugins.row.config', () => slots.register({
         name: 'plugins.row.config',
-        key: `dsh-local-effort#${ROW_ID}`,
+        key: `dsh-auto-effort-think#${ROW_ID}`,
       }, (props) => h(Page, { form: props.form })));
 
       // Settings panel: live only while the Host serves this row's namespace.
@@ -250,7 +250,7 @@ window.__ModuleLoader__.load({
           }),
         }, SettingsSection));
         return () => offSection();
-      }), 'local-effort: settings entry');
+      }), 'auto-effort-think: settings entry');
     }
 
     return { inject: ['slots', 'configForms'], apply };

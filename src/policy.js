@@ -1,12 +1,12 @@
 /**
- * Local-first reasoning effort policy for `dsh-local-effort`.
+ * Local-first reasoning effort policy for `dsh-auto-effort-think`.
  *
  * No external judge call: difficulty is classified by local rules over the
  * cached latest user text, then clamped to the model's declared vocabulary.
  * Every level this module may return is one the model advertised; an empty
  * vocabulary leaves the request untouched.
  *
- * @module dsh-local-effort/policy
+ * @module dsh-auto-effort-think/policy
  */
 
 export const AUTO = 'auto';

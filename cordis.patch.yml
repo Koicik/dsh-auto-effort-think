@@ -1,7 +1,7 @@
-# Mount dsh-local-effort into a DSH profile.
+# Mount dsh-auto-effort-think into a DSH profile.
 - insert:
-    - id: local-effort
-      name: dsh-local-effort
+    - id: auto-effort-think
+      name: dsh-auto-effort-think
       config:
         enabled: true
         auxDowngrade: true

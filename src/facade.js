@@ -3,7 +3,7 @@
  * provider will receive. It forwards every other adapter member bound to the
  * inner adapter. Marker mirrors the think-effort convention.
  */
-export const FACADE = Symbol('dsh-local-effort/adapter-facade');
+export const FACADE = Symbol('dsh-auto-effort-think/adapter-facade');
 
 const FORWARDED = [
   'providerInfo',

@@ -1,5 +1,5 @@
 /**
- * The row config schema and the live-config reader for `dsh-local-effort`.
+ * The row config schema and the live-config reader for `dsh-auto-effort-think`.
  *
  * Every field is volatile: the plugin manager edits one row while the policy
  * must follow without remounting the adapter facade, so values arrive as
@@ -23,7 +23,7 @@ export const DEFAULT_CONFIG = {
  * `loader/volatile-update` without remounting the adapter facade.
  */
 export const Config = z.object({
-  /** Master switch for the whole local-effort policy. */
+  /** Master switch for the whole auto-effort-think policy. */
   enabled: z.boolean().default(DEFAULT_CONFIG.enabled).volatile(),
   /** Downgrade cheap host-owned calls (title / compaction / review) to the aux level. */
   auxDowngrade: z.boolean().default(DEFAULT_CONFIG.auxDowngrade).volatile(),

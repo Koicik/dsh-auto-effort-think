@@ -1,4 +1,4 @@
-# dsh-local-effort
+# dsh-auto-effort-think
 
 **Local-first, rule-based automatic reasoning effort for DeepSeek Harness, clamped to the model's declared vocabulary.**
 
@@ -57,7 +57,7 @@
 开启 `trace` 后，每条决策（provider / model / purpose / 原始选择 / 是否子代理 / 解析结果）会写到：
 
 ```
-~/.dsh/profiles/<profile>/data/local-effort-debug.log
+~/.dsh/profiles/<profile>/data/auto-effort-think-debug.log
 ```
 
 日志有 64 KiB 上限，达到上限后重置而非无限增长；trace 关闭时不产生写入。
