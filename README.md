@@ -29,6 +29,16 @@
 
 经 DSH 插件管理界面添加（npm 包 / Git 仓库 / 本地目录），或由 `cordis.patch.yml` 挂载进 profile。本包声明了 `dsh.bundle.patch`，可被 `dsh plugin add` 安装。
 
+## 兼容性
+
+| 项 | 要求 |
+| --- | --- |
+| DSH 运行时 | `>=0.4.0-alpha.2`（`package.json` 的 `engines.dsh`），作者本机实测版本即 **DeepSeek Harness 0.4.0-alpha.2** |
+| Node | `>=20` |
+| 宿主块 | `@deepseek-ai/dsh-client-locale`、`-ui-layout`、`-ui-plugin-manager`、`-ui-settings` |
+
+DSH 0.4.0 目前是预发布版（`alpha.x`），加载器对 `engines.dsh` 的判定会把预发布版本纳入比较：低于声明的版本会被拒绝加载，需要的话用 `dsh plugin allow-version <package@version> --dsh-version <runtime> --accept-risk` 做精确版本豁免。DSH 升级到新的 `0.4.0-alpha.x` 后不需要改动本包；如果跳到 `0.5.x` 这类新 tuple，请把 `engines.dsh` 一并放宽后再安装。
+
 ## 配置项
 
 | 字段 | 类型 | 默认值 | 说明 |
