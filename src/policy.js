@@ -25,6 +25,17 @@ const XHIGH_PATTERNS = [
   /\barchitecture\b/i, /\bdesign\b/i, /\btrade-?off\b/i, /\broot.?cause\b/i, /\bleak\b/i, /\bdeadlock\b/i, /\bconcurrency\b/i, /\bbottleneck\b/i, /\bfeasibility\b/i, /\bselection\b/i, /\bredesign\b/i,
 ];
 
+/**
+ * Signals that point to a task which must not run without thinking: on this
+ * local stack a short coding request at `low` came back with an empty body
+ * (the code was written inside the thinking block and then clipped), so any
+ * code intent is floored at `high` regardless of length.
+ */
+const CODE_PATTERNS = [
+  /函数/, /脚本/, /单元测试/, /测试用例/, /正则/, /算法/, /手写/, /写一个/, /写个/, /写段/, /写一下/, /代码/, /实现/,
+  /\bfunction\b/i, /\bscript\b/i, /\bunit tests?\b/i, /\bregex\b/i, /\balgorithm\b/i, /\bwrite (?:a|an|some)\b/i,
+];
+
 /** Signals that point to an analysis / debugging / coding task. */
 const HIGH_PATTERNS = [
   /为什么/, /原因/, /分析/, /报错/, /原理/, /代码/, /实现/, /重构/, /对比/, /区别/, /配置/, /调试/, /优化/, /排查/, /异常/, /怎么回事/, /堆栈/, /跑不通/, /帮我看/, /解释/, /哪个好/, /崩/,
@@ -100,21 +111,41 @@ export function clampEffort(level, depths, whenEmpty) {
 }
 
 /**
- * Classify one user text into `low` | `high` | `xhigh` with local rules.
+ * Classify one user text into `off` | `low` | `high` | `xhigh` with local rules.
  *
- * `xhigh` is reserved for explicit architecture / root-cause / concurrency
- * signals; a long but simple message never climbs past `high` on length alone.
- * Code blocks and inline code are stripped before matching: variable names
- * and English words pasted in a snippet must not count as task intent.
+ * `off` is reserved for bare social acknowledgements (`你好` / `谢谢` / `收到`):
+ * they state no task, so paying for a thinking pass is pure latency. `xhigh` is
+ * reserved for explicit architecture / root-cause / concurrency signals; a long
+ * but simple message never climbs past `high` on length alone. Code intent is
+ * floored at `high` — see `CODE_PATTERNS`. Code blocks and inline code are
+ * stripped before matching: variable names and English words pasted in a
+ * snippet must not count as task intent.
  * @param {string|undefined} text
- * @returns {'low'|'high'|'xhigh'}
+ * @returns {'off'|'low'|'high'|'xhigh'}
  */
 export function ruleLevel(text) {
   const t = stripCode(typeof text === 'string' ? text : '');
   const len = t.trim().length;
+  if (isTrivial(t)) return 'off';
   if (XHIGH_PATTERNS.some((re) => re.test(t))) return 'xhigh';
-  if (HIGH_PATTERNS.some((re) => re.test(t)) || len >= 200) return 'high';
+  if (CODE_PATTERNS.some((re) => re.test(t)) || HIGH_PATTERNS.some((re) => re.test(t)) || len >= 200) return 'high';
   return 'low';
+}
+
+/** Bare social acknowledgement: no task, no thinking. */
+const TRIVIAL_PATTERNS = [
+  /^(?:你好|您好|在吗|在不在|谢谢|多谢|感谢|收到|好的|好|嗯+|哦+|啊+|哈+|hey|hi|hello|thanks?|thank you|ok|okay|got it)[\s!！。.~～,，、?？]*$/i,
+];
+
+/**
+ * Whether one text is a bare social acknowledgement that needs no thinking.
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function isTrivial(text) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (t === '' || t.length > 12) return false;
+  return TRIVIAL_PATTERNS.some((re) => re.test(t));
 }
 
 /** Fenced code blocks and inline code carry no natural-language intent. */
@@ -146,7 +177,7 @@ export function isFollowup(text) {
 /**
  * Classify one text into a rule level plus a learning bucket.
  * Buckets: `followup` (kept on the route default, not learned), `xhigh`,
- * `high`, `plain`.
+ * `high`, `trivial` (bare acknowledgement), `plain`.
  * @param {string|undefined} text
  * @returns {{ level: string|undefined, bucket: string }}
  */
@@ -154,8 +185,29 @@ export function classify(text) {
   const t = typeof text === 'string' ? text : '';
   if (isFollowup(t)) return { level: undefined, bucket: 'followup' };
   const level = ruleLevel(t);
-  const bucket = level === 'xhigh' ? 'xhigh' : level === 'high' ? 'high' : 'plain';
+  const bucket = level === 'xhigh' ? 'xhigh' : level === 'high' ? 'high' : level === 'off' ? 'trivial' : 'plain';
   return { level, bucket };
+}
+
+/** Declared ids of one vocabulary, objects and plain strings alike. */
+function idsOf(efforts) {
+  if (!Array.isArray(efforts)) return [];
+  return efforts
+    .map((e) => (e !== null && typeof e === 'object' ? e.id : e))
+    .filter((id) => typeof id === 'string');
+}
+
+/**
+ * Aux level for a cheap host-owned call. `off` is passed through only when the
+ * model declares it; otherwise it degrades to the cheapest declared depth.
+ * @param {string|undefined} auxLevel
+ * @param {readonly string[]} depths
+ * @param {boolean} canOff
+ * @returns {string|undefined}
+ */
+function auxLevelFor(auxLevel, depths, canOff) {
+  if (auxLevel === 'off') return canOff ? 'off' : clampEffort('off', depths);
+  return clampEffort(auxLevel, depths);
 }
 
 /**
@@ -195,19 +247,30 @@ function shiftUp(depths, level, shift) {
 export function resolveCallEffort({ requested, purpose, isSubagent, efforts, defaultEffort, text, samples }, cfg) {
   const depths = depthLevels(efforts);
   if (depths.length === 0) return undefined;
+  const canOff = idsOf(efforts).includes('off');
 
+  // The route default is what unclassified calls fall back to (no cached text
+  // yet, bare follow-up, subagent on auto). A declared default of `off` is not
+  // a depth, and falling through to the strongest declared depth made every
+  // follow-up pay for unbounded thinking, so prefer `high` when it exists.
   const fallback = defaultEffort && depths.includes(defaultEffort)
     ? defaultEffort
-    : depths[depths.length - 1];
+    : depths.includes('high')
+      ? 'high'
+      : depths[depths.length - 1];
 
   if (cfg.auxDowngrade !== false
     && typeof purpose === 'string'
     && Array.isArray(cfg.auxPurposes)
     && cfg.auxPurposes.includes(purpose)) {
-    return clampEffort(cfg.auxLevel, depths);
+    return auxLevelFor(cfg.auxLevel, depths, canOff);
   }
 
-  if (isSubagent === true) return undefined;
+  // A subagent that picked its own level keeps it. A subagent on `auto` is
+  // resolved to the route default instead of being left unset: once the model
+  // declares `off`, an unset level is spelled as "off" on the wire, which would
+  // silently strip thinking from every subagent call.
+  if (isSubagent === true) return requested === AUTO ? fallback : undefined;
   // An explicit user pick passes through untouched; an unset selection also
   // leaves the adapter's own default in place. Only an `auto` selection is
   // resolved by the local rules.
@@ -221,6 +284,10 @@ export function resolveCallEffort({ requested, purpose, isSubagent, efforts, def
   if (isFollowup(text)) return fallback;
 
   const { level: rule, bucket } = classify(text);
+  // A bare acknowledgement skips thinking entirely when the model allows it;
+  // learning must not undo that (a re-sent "收到" is not a reason to think).
+  if (rule === 'off') return canOff ? 'off' : clampEffort('low', depths, fallback);
+
   let shift = 0;
   if (cfg.learnEnabled !== false) {
     shift = bucketShift(samples, bucket, {

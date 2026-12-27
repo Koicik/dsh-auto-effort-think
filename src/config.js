@@ -12,7 +12,7 @@ export const DEFAULT_CONFIG = {
   enabled: true,
   auxDowngrade: true,
   auxPurposes: ['session-title', 'compaction', 'auto-review'],
-  auxLevel: 'low',
+  auxLevel: 'off',
   trace: false,
   learnEnabled: true,
   learnMinSamples: 20,

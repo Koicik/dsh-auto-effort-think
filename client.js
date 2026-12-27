@@ -29,7 +29,15 @@ window.__ModuleLoader__.load({
       { id: 'auto-review', label: '自动回顾' },
     ];
 
-    const LEVEL_CHOICES = ['off', 'low', 'medium', 'high', 'xhigh'];
+    const LEVEL_CHOICES = ['off', 'low', 'high', 'xhigh'];
+
+    /** Short description of each level, matching this machine's Strata budgets. */
+    const LEVEL_HINTS = {
+      off: '关闭思考（不发推理内容）',
+      low: '低（512 token 预算）',
+      high: '高（1500 token 预算）',
+      xhigh: '极高（不设预算上限）',
+    };
 
     const STYLE = `
       .dle-page { max-width: 640px; }
@@ -198,10 +206,14 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dle-row-label' }, '廉价调用档位'),
             h('div', { className: 'dle-control' },
               h(Select, {
-                value: current.auxLevel ?? 'low',
-                options: LEVEL_CHOICES.map((level) => ({ value: level, label: level })),
+                value: current.auxLevel ?? 'off',
+                options: LEVEL_CHOICES.map((level) => ({
+                  value: level,
+                  label: LEVEL_HINTS[level] ? `${level} · ${LEVEL_HINTS[level]}` : level,
+                })),
                 onChange: (next) => patch('auxLevel', next),
-              }))),
+              }),
+              h('div', { className: 'dle-row-hint' }, '档位与本地模型对齐：off 关闭思考、low 512、high 1500、xhigh 不限。标题、压缩这类廉价调用用 off 最快。'))),
           h('div', { className: 'dle-row' },
             h('div', { className: 'dle-row-label' }, '调试日志'),
             h('div', { className: 'dle-control' },

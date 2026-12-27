@@ -96,6 +96,15 @@ export function apply(ctx, rawConfig) {
     appendLog(line);
   };
   trace('apply: enabled=%s', config.enabled);
+
+  // `llm/adapters-updated` fires several times during boot; a repeated identical
+  // self check only pads the log, so each distinct verdict is written once.
+  const tracedOnce = new Set();
+  const traceOnce = (key, message, ...rest) => {
+    if (tracedOnce.has(key)) return;
+    tracedOnce.add(key);
+    trace(message, ...rest);
+  };
   if (config.enabled === false) return;
 
   /** sessionId -> latest genuine user text (kind=user only). */
@@ -261,7 +270,7 @@ export function apply(ctx, rawConfig) {
       try {
         adapters.set(route, { ...registration, adapter: facade });
         installed.push({ route, facade, registration });
-        trace('install: wrapped route=%s', route);
+        traceOnce(`install/${route}`, 'install: wrapped route=%s', route);
       } catch (error) {
         ctx.logger?.warn?.('[auto-effort-think] could not wrap adapter for route %s', route, error);
       }
@@ -279,7 +288,7 @@ export function apply(ctx, rawConfig) {
       const provider = selection?.provider;
       const model = selection?.model;
       if (typeof provider !== 'string' || typeof model !== 'string') {
-        trace('self check: no default selection');
+        traceOnce('no-selection', 'self check: no default selection');
         return;
       }
       const info = await ctx.get('llm')?.resolveModelInfo?.(provider, model);
@@ -293,10 +302,12 @@ export function apply(ctx, rawConfig) {
       const aux = resolveCallEffort({
         requested: 'auto', efforts: reasoning?.efforts, defaultEffort: reasoning?.defaultEffort, purpose: config.auxPurposes[0] ?? 'session-title',
       }, config);
-      trace('self check: %s/%s efforts=[%s] default=%s auto=%s aux=%s',
+      traceOnce(`${provider}/${model}/${String(auto)}/${String(aux)}`,
+        'self check: %s/%s efforts=[%s] default=%s auto=%s aux=%s',
         provider, model, efforts.join(' '), String(reasoning?.defaultEffort), String(auto), String(aux));
     } catch (error) {
-      trace('self check failed: %s', error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      traceOnce(`fail/${message}`, 'self check failed: %s', message);
     }
   };
 
