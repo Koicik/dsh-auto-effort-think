@@ -32,9 +32,16 @@ function acceptTiny(canOff, depths) {
   return canOff ? 'off' : clampEffort('low', depths);
 }
 
-/** Signals that point to a hard, multi-factor task. */
+/**
+ * Signals that point to a hard, multi-factor task.
+ *
+ * Bare `方案` is deliberately absent: it fires on writing requests that merely
+ * mention the word ("帮我写个培训方案") and pushed them to the most expensive
+ * level. Real architecture work carries `架构` / `选型` / `取舍` / `瓶颈` as well,
+ * so the removal costs no genuine escalation.
+ */
 const XHIGH_PATTERNS = [
-  /架构/, /方案/, /权衡/, /利弊/, /根因/, /泄漏/, /死锁/, /并发/, /选型/, /多方案/, /取舍/, /瓶颈/, /重新设计/, /改造/, /可行性/,
+  /架构/, /权衡/, /利弊/, /根因/, /泄漏/, /死锁/, /并发/, /选型/, /多方案/, /取舍/, /瓶颈/, /重新设计/, /改造/, /可行性/,
   /\barchitecture\b/i, /\bdesign\b/i, /\btrade-?off\b/i, /\broot.?cause\b/i, /\bleak\b/i, /\bdeadlock\b/i, /\bconcurrency\b/i, /\bbottleneck\b/i, /\bfeasibility\b/i, /\bselection\b/i, /\bredesign\b/i,
 ];
 
@@ -49,9 +56,17 @@ const CODE_PATTERNS = [
   /\bfunction\b/i, /\bscript\b/i, /\bunit tests?\b/i, /\bregex\b/i, /\balgorithm\b/i, /\bwrite (?:a|an|some)\b/i,
 ];
 
-/** Signals that point to an analysis / debugging / coding task. */
+/**
+ * Signals that point to an analysis / debugging / coding task.
+ *
+ * The second group covers code-shape complaints that state a refactor without
+ * naming the word: "这段 if 嵌套太深了怎么调整" carries no `重构` / `代码`, so it
+ * used to fall to `low` and the model answered structure questions without
+ * thinking. Each of these names a code seam, not a general topic.
+ */
 const HIGH_PATTERNS = [
   /为什么/, /原因/, /分析/, /报错/, /原理/, /代码/, /实现/, /重构/, /对比/, /区别/, /配置/, /调试/, /优化/, /排查/, /异常/, /怎么回事/, /堆栈/, /跑不通/, /帮我看/, /解释/, /哪个好/, /崩/,
+  /嵌套/, /循环依赖/, /职责太/, /抽成/, /重复逻辑/, /重复代码/, /可读性/, /参数太多/, /静态方法/, /初始化顺序/, /回调/, /日志打印/, /配置读取/, /异常转换/, /返回值结构/, /单例/, /微服务/, /拆成/, /拆分/, /怎么拆/, /能不能拆/, /怎么合并/, /怎么统一/, /太碎/, /缓存层/, /重复的/,
   /\bwhy\b/i, /\breason\b/i, /\banaly[sz]e\b/i, /\berror\b/i, /\bbug\b/i, /\bcode\b/i, /\bimplement\b/i, /\brefactor\b/i, /\bcompare\b/i, /\bdifference\b/i, /\bdebug\b/i, /\bconfig\b/i, /\boptimize\b/i, /\bexception\b/i, /\bissue\b/i, /\bproblem\b/i, /\bexplain\b/i, /\bcrash\b/i, /\bstack\b/i,
 ];
 
