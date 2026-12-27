@@ -134,7 +134,7 @@ export function ruleLevel(text) {
 
 /** Bare social acknowledgement: no task, no thinking. */
 const TRIVIAL_PATTERNS = [
-  /^(?:你好|您好|在吗|在不在|谢谢|多谢|感谢|收到|好的|好|嗯+|哦+|啊+|哈+|hey|hi|hello|thanks?|thank you|ok|okay|got it)[\s!！。.~～,，、?？]*$/i,
+  /^(?:你好|您好|在吗|在不在|谢谢|多谢|感谢|收到|好的|好|嗯+|哦+|啊+|哈+|hey|hi|hello|thanks?|thank you|ok|okay|got it)[\s!！。.~～,，、?？呀呢哈啦哇呗]*$/i,
 ];
 
 /**
@@ -159,7 +159,7 @@ function stripCode(text) {
 /** Short follow-up that leans on the previous turn rather than stating a task. */
 const FOLLOWUP_PATTERNS = [
   /继续/, /接着/, /然后/, /同上/, /再来/, /往下/, /补充一下/, /按你/, /你刚才/, /刚才说/, /按上面/, /上面说/, /如上/, /接着说/,
-  /continue/i, /then/i, /again/i, /follow\s?up/i,
+  /continue/i, /then/i, /again/i, /follow\s?up/i, /go\s?on/i,
 ];
 
 /**
