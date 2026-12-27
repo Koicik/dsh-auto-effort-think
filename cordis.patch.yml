@@ -9,6 +9,8 @@
           - session-title
           - compaction
           - auto-review
+          - timeline-report
+          - translation
         auxLevel: off
         trace: false
         learnEnabled: true

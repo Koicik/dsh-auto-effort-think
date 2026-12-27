@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本（SemVer）。
 
+## 0.1.6 — 2026-12-27
+
+- 修复：调用方只允许写很少 token 时（`maxTokens ≤ 64`），思考会把输出预算吃光、回复为空。现按「小预算」直接给 `off`（模型没有 `off` 时给 `low`）。Strata 侧对应日志是 `thinking capped at 8 of max_tokens 16 ... has no answer`。
+- 补全廉价调用清单：新增 `timeline-report`（时间线报告）与 `translation`（翻译），此前只有 `session-title` / `compaction` / `auto-review`。清单来自宿主pack实际传出的 purpose 字符串。
+- 测试：类型矩阵扩到 113 项，新增 11 项小预算断言（16/32/64/128/4096、显式 xhigh、无 off 词表、空字符串、0）与 2 项廉价清单断言，全部通过。
+
 ## 0.1.5 — 2026-12-27
 
 - 规则：寒暄允许语气词后缀（您好呀 / 好的呢 / 谢谢啦 / 嗯哈 等）仍判 `off`。

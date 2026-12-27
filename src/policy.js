@@ -19,6 +19,19 @@ const EFFORT_NAMES = { auto: 'Auto' };
 /** Escalation-ordered effort ids every vocabulary is drawn from. */
 const ORDER = ['off', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+/**
+ * A request allowed to write this few tokens cannot afford thinking: the
+ * reasoning would consume the entire output budget and the reply would come
+ * back empty. Strata logs exactly this as
+ * `thinking capped at 8 of max_tokens 16 ... has no answer`.
+ */
+export const TINY_MAX_TOKENS = 64;
+
+/** Cheapest safe level for a call whose output budget cannot absorb thinking. */
+function acceptTiny(canOff, depths) {
+  return canOff ? 'off' : clampEffort('low', depths);
+}
+
 /** Signals that point to a hard, multi-factor task. */
 const XHIGH_PATTERNS = [
   /架构/, /方案/, /权衡/, /利弊/, /根因/, /泄漏/, /死锁/, /并发/, /选型/, /多方案/, /取舍/, /瓶颈/, /重新设计/, /改造/, /可行性/,
@@ -244,7 +257,7 @@ function shiftUp(depths, level, shift) {
  * @param {object} cfg normalized plugin config
  * @returns {string|undefined} level to send, or undefined to leave the request alone
  */
-export function resolveCallEffort({ requested, purpose, isSubagent, efforts, defaultEffort, text, samples }, cfg) {
+export function resolveCallEffort({ requested, purpose, isSubagent, efforts, defaultEffort, text, samples, maxTokens }, cfg) {
   const depths = depthLevels(efforts);
   if (depths.length === 0) return undefined;
   const canOff = idsOf(efforts).includes('off');
@@ -258,6 +271,14 @@ export function resolveCallEffort({ requested, purpose, isSubagent, efforts, def
     : depths.includes('high')
       ? 'high'
       : depths[depths.length - 1];
+
+  // A request that may only write a handful of tokens cannot afford thinking:
+  // the reasoning eats the whole output budget and the reply comes back empty
+  // (Strata: `thinking capped at 8 of max_tokens 16 ... has no answer`).
+  const maxOut = Number(maxTokens);
+  if (Number.isFinite(maxOut) && maxOut > 0 && maxOut <= TINY_MAX_TOKENS) {
+    return acceptTiny(canOff, depths);
+  }
 
   if (cfg.auxDowngrade !== false
     && typeof purpose === 'string'

@@ -11,7 +11,7 @@ import z from '@deepseek-ai/schemastery';
 export const DEFAULT_CONFIG = {
   enabled: true,
   auxDowngrade: true,
-  auxPurposes: ['session-title', 'compaction', 'auto-review'],
+  auxPurposes: ['session-title', 'compaction', 'auto-review', 'timeline-report', 'translation'],
   auxLevel: 'off',
   trace: false,
   learnEnabled: true,

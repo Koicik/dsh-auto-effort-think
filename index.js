@@ -216,11 +216,12 @@ export function apply(ctx, rawConfig) {
         defaultEffort: reasoning && typeof reasoning === 'object' ? reasoning.defaultEffort : undefined,
         text,
         samples,
+        maxTokens: options.maxTokens ?? options.maxOutputTokens,
       }, config);
       trace(
-        'translate %s/%s purpose=%s requested=%s sub=%s -> %s',
+        'translate %s/%s purpose=%s requested=%s max=%s sub=%s -> %s',
         provider, model, String(options.purpose ?? '-'),
-        String(options.reasoningEffort), String(subagent), String(level),
+        String(options.reasoningEffort), String(options.maxTokens ?? options.maxOutputTokens ?? '-'), String(subagent), String(level),
       );
 
       // Record a local learning sample for the main auto path only; cheap calls
