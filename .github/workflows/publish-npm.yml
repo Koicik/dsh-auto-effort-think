@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: '只做 npm publish --dry-run（不上传）'
+        description: '只跑前置检查（语法 + 打包预览），不上传 npm'
         type: boolean
         default: true
 
@@ -60,12 +60,6 @@ jobs:
       - name: Publish (tag push)
         if: startsWith(github.ref, 'refs/tags/')
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Publish dry-run (manual dispatch)
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
-        run: npm publish --access public --dry-run
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
