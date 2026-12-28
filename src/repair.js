@@ -329,7 +329,12 @@ export async function* repairStream(source, options) {
       // Text blocks still open at usage time have no block-end of their own.
       for (const [index, state] of texts) {
         texts.delete(index);
-        if (state.mode !== 'xml') continue;
+        if (state.mode !== 'xml') {
+          // Flush the hold-back window: no further text is coming, so whatever
+          // was withheld for marker detection is the real end of the message.
+          if (state.pending !== '') yield { type: 'text-delta', index, text: state.pending };
+          continue;
+        }
         const fullState = state.prose + state.xml;
         const strippedState = toolNames === undefined || toolNames.size === 0 ? stripLeakedJson(fullState) : undefined;
         if (strippedState !== undefined) {

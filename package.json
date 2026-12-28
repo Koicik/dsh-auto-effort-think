@@ -1,6 +1,6 @@
 {
   "name": "dsh-auto-effort-think",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Local-first, rule-based automatic reasoning effort for DeepSeek Harness, clamped to the model's declared vocabulary.",
   "icon": "./icon.svg",
   "license": "MIT",
@@ -40,7 +40,7 @@
   },
   "scripts": {
     "check": "node --check index.js && node --check client.js && node --check src/policy.js && node --check src/config.js && node --check src/facade.js && node --check src/learner.js && node --check src/learn-store.js && node --check src/repair.js",
-    "test": "node test/repair.test.mjs",
+    "test": "node test/repair.test.mjs && node test/ptc-corpus.test.mjs",
     "pack:check": "npm pack --dry-run"
   },
   "dsh": {
