@@ -177,11 +177,28 @@ export function parseLeakedCalls(text, toolNames, onReject) {
     if (resolved === undefined) {
       return reject(`function "${match[1]}" is neither declared nor PTC-rewritable`);
     }
+    // Two blocks separated by real words cannot be replayed faithfully, and
+    // dropping that prose would silently lose text the user can see.
+    if (before !== undefined && text.slice(last, match.index).trim() !== '') {
+      return reject('prose between tool_call blocks');
+    }
     if (before === undefined) before = text.slice(0, match.index);
     const args = {};
     PARAM_RE.lastIndex = 0;
     let param;
-    while ((param = PARAM_RE.exec(match[2])) !== null) args[param[1]] = parameterValue(param[2]);
+    let scanned = 0;
+    while ((param = PARAM_RE.exec(match[2])) !== null) {
+      // Every byte of the block body must belong to a parameter. Leftovers mean
+      // a value itself contains a tag, so the parse would truncate it.
+      if (match[2].slice(scanned, param.index).trim() !== '') {
+        return reject('parameter text is ambiguous inside the block');
+      }
+      args[param[1]] = parameterValue(param[2]);
+      scanned = param.index + param[0].length;
+    }
+    if (match[2].slice(scanned).trim() !== '') {
+      return reject('parameter text is ambiguous inside the block');
+    }
     calls.push(resolved.kind === 'ptc'
       ? { name: 'run_code', arguments: ptcArguments(resolved.target, args) }
       : { name: resolved.target, arguments: JSON.stringify(args) });
