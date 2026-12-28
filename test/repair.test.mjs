@@ -1,7 +1,7 @@
 // Offline checks for the tool-call leak repair. Run: node test/repair.test.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { repairStream, parseLeakedCalls } from '../src/repair.js';
+import { repairStream, parseLeakedCalls, stripLeakedJson } from '../src/repair.js';
 
 const OPEN = '<' + 'tool_call>';
 const CLOSE = '<' + '/tool_call>';
@@ -154,13 +154,60 @@ const secondArgs = JSON.parse(twoParsed.calls[1].arguments);
 assert.equal(secondArgs.description, 'List files', 'leaked inner description becomes the run_code description');
 assert.ok(secondArgs.code.includes('Get-ChildItem'));
 
-// 10. A bare undeclared name (no tools. prefix) is never PTC-rewritten.
+// 10. A bare name without the tools. prefix is PTC-rewritten in a PTC session.
 const bareUnknown = OPEN + FN + 'read>' + PAR + 'file_path>' + '\nx\n' + PARC + FNC + CLOSE;
-assert.equal(parseLeakedCalls(bareUnknown, RUN_CODE_ONLY), undefined);
+const bareParsed = parseLeakedCalls(bareUnknown, RUN_CODE_ONLY);
+assert.ok(bareParsed !== undefined, 'bare name should rewrite via run_code when run_code is declared');
+assert.equal(bareParsed.calls[0].name, 'run_code');
+assert.ok(JSON.parse(bareParsed.calls[0].arguments).code.includes('inspect(await tools.read('));
+// The PTC-only meta names themselves are never routed through run_code.
+assert.equal(parseLeakedCalls(OPEN + FN + 'inspect>' + PAR + 'code>' + '\n1\n' + PARC + FNC + CLOSE, RUN_CODE_ONLY), undefined);
 
 // 11. A declared name next to run_code stays a direct call, not a rewrite.
 const declaredDirect = OPEN + FN + 'tools.read>' + PAR + 'file_path>' + '\nx\n' + PARC + FNC + CLOSE;
 const directParsed = parseLeakedCalls(declaredDirect, TOOLS);
 assert.equal(directParsed.calls[0].name, 'read');
+
+// 12. Tool-less request (aux call): a leading wrapper around one JSON payload is
+//     stripped so the caller receives the JSON it asked for, and no call is made.
+const AUX = new Set();
+const auxPayload = '{"summary":"ok","steps":["a","b"]}';
+const auxText = OPEN + FN + 'submit_report>' + PAR + 'json>' + '\n' + auxPayload + '\n' + PARC + FNC + CLOSE;
+assert.equal(stripLeakedJson(auxText), auxPayload, 'wrapper must be stripped down to the payload');
+const auxOut = fold(await drive(asChunks(auxText), AUX));
+assert.equal(auxOut.blocks.filter((b) => b.type === 'tool-call').length, 0, 'a tool-less request must not gain a call');
+assert.equal(auxOut.blocks.filter((b) => b.type === 'text')[0].text, auxPayload);
+assert.equal(auxOut.finish.kind, 'stop');
+assert.ok(!auxOut.text.includes(OPEN), 'marker must not survive');
+assert.doesNotThrow(() => JSON.parse(auxOut.text.trim()), 'caller must be able to parse the streamed text');
+checked++;
+
+// 13. Tool-less request whose payload is not JSON stays byte-for-byte.
+const auxPlain = OPEN + FN + 'tools.glob>' + PAR + 'pattern>' + '\n*.md\n' + PARC + FNC + CLOSE;
+assert.equal(stripLeakedJson(auxPlain), undefined);
+const auxPlainOut = fold(await drive(asChunks(auxPlain), AUX));
+assert.equal(auxPlainOut.blocks.filter((b) => b.type === 'text')[0].text, auxPlain, 'non-JSON payload must stay literal');
+assert.equal(auxPlainOut.blocks.filter((b) => b.type === 'tool-call').length, 0);
+checked++;
+
+// 14. A block that does not start the text is never stripped, even around JSON.
+const auxProse = 'here you go: ' + auxText;
+assert.equal(stripLeakedJson(auxProse), undefined, 'prose before the marker disqualifies stripping');
+assert.equal(fold(await drive(asChunks(auxProse), AUX)).blocks.filter((b) => b.type === 'text')[0].text, auxProse);
+checked++;
+
+// 15. A request that declares tools never takes the strip path.
+const auxBare = OPEN + FN + 'submit_report>' + PAR + 'json>' + '\n' + auxPayload + '\n' + PARC + FNC + CLOSE;
+const declaredOut = fold(await drive(asChunks(auxBare), new Set(['pwsh'])));
+assert.equal(declaredOut.blocks.filter((b) => b.type === 'tool-call').length, 0, 'bare name stays text when run_code is absent');
+assert.ok(declaredOut.text.includes(OPEN), 'a declared-tool request keeps the literal marker');
+checked++;
+
+// 16. Several parameters: exactly one JSON parameter is handed back; two are ambiguous.
+const auxNote = OPEN + FN + 'submit_report>' + PAR + 'note>' + '\nall done\n' + PARC + PAR + 'json>' + '\n' + auxPayload + '\n' + PARC + FNC + CLOSE;
+assert.equal(stripLeakedJson(auxNote), auxPayload, 'the single JSON parameter wins over a prose note');
+const auxTwoJson = OPEN + FN + 'submit_report>' + PAR + 'a>' + '\n{"x":1}\n' + PARC + PAR + 'b>' + '\n{"y":2}\n' + PARC + FNC + CLOSE;
+assert.equal(stripLeakedJson(auxTwoJson), undefined, 'two JSON parameters are ambiguous and stay literal');
+checked++;
 
 console.log(`repair test ok: fixtures=${fixtures.length} checked=${checked}`);

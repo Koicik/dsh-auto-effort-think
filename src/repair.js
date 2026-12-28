@@ -26,6 +26,17 @@
  * When any rule fails the tap replays the swallowed text unchanged, so ordinary
  * prose, code samples and honest discussion of this format stay untouched.
  *
+ * <h2>Tool-less requests (aux calls)</h2>
+ *
+ * Session titles, compaction, summaries and other host-owned calls declare no
+ * tools, so no call can be synthesized: the harness would reject a tool name
+ * the wire never advertised. Those prompts usually demand JSON, and a leading
+ * `<tool_call>` marker then makes the caller's parse fail. When such a request
+ * starts with the marker and the payload inside the wrappers is one complete
+ * JSON value, the wrappers are stripped and only the JSON is kept. Every other
+ * shape stays byte-for-byte, so prose is never rewritten for a caller that
+ * wanted text.
+ *
  * @module dsh-auto-effort-think/repair
  */
 
@@ -56,6 +67,13 @@ function resolveCall(name, toolNames) {
     const bare = name.slice(6);
     if (toolNames.has(bare)) return { kind: 'direct', target: bare };
     if (toolNames.has('run_code') && PTC_NAME_RE.test(bare)) return { kind: 'ptc', target: bare };
+  }
+  // PTC sessions declare only `run_code`; a leaked bare name without the
+  // `tools.` prefix (e.g. `cua`, `write_file`) is still the call the model
+  // meant, so route it through a `run_code` program as well.
+  if (toolNames.has('run_code') && PTC_NAME_RE.test(name)
+    && name !== 'run_code' && name !== 'inspect') {
+    return { kind: 'ptc', target: name };
   }
   return undefined;
 }
@@ -91,6 +109,48 @@ function parameterValue(raw) {
   if (looksJson) {
     try { return JSON.parse(trimmed); } catch { /* keep the text */ }
   }
+  return text;
+}
+
+const TAG_RE = /<tool_call>|<\/tool_call>|<function=[^>\s]*>|<\/function>|<parameter=[^>\s]*>|<\/parameter>/g;
+
+/**
+ * Wrapper stripping for a request that declared no tools at all (aux calls).
+ *
+ * Nothing can be synthesized there, so the only useful repair is to hand the
+ * caller the payload it asked for. Strict evidence keeps prose safe:
+ *
+ * 1. The block starts the text (leading whitespace allowed, nothing else).
+ * 2. After removing the wrappers exactly one complete JSON value is left.
+ *
+ * @param {string} text assistant text of one block
+ * @returns {string|undefined} the JSON payload, or `undefined` to leave text as is
+ */
+export function stripLeakedJson(text) {
+  if (typeof text !== 'string' || !text.includes(OPEN)) return undefined;
+  const head = text.replace(/^\s+/, '');
+  if (!head.startsWith(OPEN)) return undefined;
+  const body = head.replace(TAG_RE, '').trim();
+  const whole = jsonValue(body);
+  if (whole !== undefined) return whole;
+  // A block may carry several parameters, e.g. a prose note plus the JSON body
+  // the caller actually parses. Accept one unambiguous JSON parameter only.
+  PARAM_RE.lastIndex = 0;
+  const jsonParams = [];
+  let param;
+  while ((param = PARAM_RE.exec(head)) !== null) {
+    const value = jsonValue(param[2].trim());
+    if (value !== undefined) jsonParams.push(value);
+  }
+  return jsonParams.length === 1 ? jsonParams[0] : undefined;
+}
+
+/** `text` when it is exactly one JSON object or array. */
+function jsonValue(text) {
+  if (text === '') return undefined;
+  const first = text[0];
+  if (first !== '{' && first !== '[') return undefined;
+  try { JSON.parse(text); } catch { return undefined; }
   return text;
 }
 
@@ -228,6 +288,15 @@ export async function* repairStream(source, options) {
 
       // Swallowed a `<tool_call>` marker: the whole block text decides what happens.
       const full = state.prose + state.xml;
+      // A tool-less request (aux call) cannot host a synthesized call; if the
+      // block wraps one JSON payload, hand the caller that payload instead.
+      const stripped = toolNames === undefined || toolNames.size === 0 ? stripLeakedJson(full) : undefined;
+      if (stripped !== undefined) {
+        note('repair: stripped a tool_call wrapper before a JSON payload');
+        yield { type: 'text-delta', index: chunk.index, text: stripped };
+        yield { type: 'block-end', index: chunk.index, block: { type: 'text', text: state.prose + stripped } };
+        continue;
+      }
       const parsed = realCalls === 0
         ? parseLeakedCalls(full, toolNames, (reason) => note(`repair: kept a literal tool_call block: ${reason}`))
         : undefined;
@@ -252,6 +321,13 @@ export async function* repairStream(source, options) {
       for (const [index, state] of texts) {
         texts.delete(index);
         if (state.mode !== 'xml') continue;
+        const fullState = state.prose + state.xml;
+        const strippedState = toolNames === undefined || toolNames.size === 0 ? stripLeakedJson(fullState) : undefined;
+        if (strippedState !== undefined) {
+          note('repair: stripped a tool_call wrapper before a JSON payload (no block-end)');
+          yield { type: 'text-delta', index, text: strippedState };
+          continue;
+        }
         const parsed = realCalls === 0
           ? parseLeakedCalls(state.prose + state.xml, toolNames, (reason) => note(`repair: kept a literal tool_call block (no block-end): ${reason}`))
           : undefined;
