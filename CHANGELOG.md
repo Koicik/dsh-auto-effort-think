@@ -2,6 +2,12 @@
 
 本项目遵循语义化版本（SemVer）。
 
+## 0.1.9 — 2026-12-28
+
+- 发布工程化：新增 GitHub Actions 工作流 `.github/workflows/publish-npm.yml`，推送 `v*` tag 即自动发布到 npm（校验 tag 与 `package.json` 版本一致，带 provenance 签名，发布前跑语法检查与 `npm pack --dry-run` 预览）。也支持手动触发，可选 dry-run。
+- 首次发布已人工完成（`0.1.8` 于 2026-12-28T00:56:21Z 上线 npm），本版起改由 CI 发布。
+- 无逻辑改动：策略、规则、学习与配置项均与 0.1.8 一致。
+
 ## 0.1.8 — 2026-12-28
 
 - 兼容性：`engines.dsh` 由 `>=0.2.0-rc.1` 收紧为 `>=0.4.0-alpha.2`，与作者本机运行的 DeepSeek Harness `0.4.0-alpha.2` 对齐；README 新增「兼容性」一节写明运行时要求与预发布版本下的豁免方式。

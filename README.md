@@ -118,6 +118,22 @@ DSH 0.4.0 目前是预发布版（`alpha.x`），加载器对 `engines.dsh` 的�
 - 只调整推理强度档位，不修改消息内容、不注入指令、不发起网络请求。
 - 英文关键词按词边界匹配，复数形式（如 `Bugs`、`Architectures`、`Errors`）不会命中对应单数规则，可能落到较低档位；中文规则不受影响。
 
+## 发布（维护者）
+
+发版走 tag 触发，不手工 `npm publish`：
+
+```bash
+# 1. 改 package.json 版本 + CHANGELOG
+# 2. 提交并推 main
+git push origin main
+# 3. 打同名 tag 推上去，工作流自动发布
+git tag v0.1.9 && git push origin v0.1.9
+```
+
+`.github/workflows/publish-npm.yml` 做的事：校验 tag 与 `package.json` 版本一致（不一致直接失败）→ `npm run check` 语法检查 → `npm pack --dry-run` 打印待发布文件 → `npm publish --access public --provenance`（带 provenance 签名）。手动触发时可选 dry-run。
+
+前置条件：仓库 secret `NPM_TOKEN` 是一个 granular access token，权限 Read and write，**必须勾选 Bypass two-factor authentication**——npm 现要求所有包发布带 2FA 证明，没有这个勾选项 CI 会 403<RichMediaReference>["https://docs.npmjs.com/staged-publishing"]</RichMediaReference>。首次发布曾因 npm 的暂存发布（staged publishing）机制先进暂存区、再由维护者带 2FA 批准才上线。
+
 ## 许可
 
 [MIT](./LICENSE) © 2026 Koicik
