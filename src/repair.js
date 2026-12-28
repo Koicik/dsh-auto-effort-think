@@ -41,13 +41,24 @@
  */
 
 const OPEN = '<tool_call>';
-const HOLD = OPEN.length - 1;
 
 const BLOCK_RE = /<tool_call>\s*<function=([^>\s]+)>([\s\S]*?)<\/function>\s*<\/tool_call>/g;
 const PARAM_RE = /<parameter=([^>\s]+)>([\s\S]*?)<\/parameter>/g;
 
 /** A plausible provider-side tool name, usable verbatim inside a PTC program. */
 const PTC_NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/**
+ * How many trailing characters of `text` could still grow into the marker.
+ *
+ * Only that tail has to be withheld; withholding a fixed window delays every
+ * message by `HOLD` characters even when the text ends in an ordinary letter.
+ */
+function markerTail(text) {
+  const max = Math.min(OPEN.length - 1, text.length);
+  for (let k = max; k > 0; k--) if (text.endsWith(OPEN.slice(0, k))) return k;
+  return 0;
+}
 
 /**
  * Resolve one leaked `<function=…>` name into the call we synthesize.
@@ -228,6 +239,7 @@ export async function* repairStream(source, options) {
   const { toolNames, trace } = options;
   /** index -> { pending, xml, prose, mode } for one text block. */
   const texts = new Map();
+  const blockTypes = new Map();
   let maxIndex = -1;
   let realCalls = 0;
   let synthesized = 0;
@@ -236,7 +248,7 @@ export async function* repairStream(source, options) {
     if (typeof trace === 'function') trace(message);
   };
 
-  /** Stream text out with a hold-back window so a forming marker is never split. */
+  /** Stream text out, withholding only a tail that could still become the marker. */
   const flushText = (chunk) => {
     const state = texts.get(chunk.index);
     if (state === undefined) return [chunk];
@@ -252,8 +264,9 @@ export async function* repairStream(source, options) {
         state.mode = 'xml';
         break;
       }
-      if (state.pending.length <= HOLD) break;
-      const emit = state.pending.slice(0, state.pending.length - HOLD);
+      const keep = markerTail(state.pending);
+      if (state.pending.length <= keep) break;
+      const emit = state.pending.slice(0, state.pending.length - keep);
       out.push({ type: 'text-delta', index: chunk.index, text: emit });
       state.prose += emit;
       state.pending = state.pending.slice(emit.length);
@@ -272,11 +285,61 @@ export async function* repairStream(source, options) {
     ];
   };
 
+  /**
+   * Close every text block still open when the stream ends without a
+   * `block-end` of its own, deciding each one the same way a block-end would.
+   */
+  function* endOpenTexts(reason) {
+    for (const [index, state] of texts) {
+      texts.delete(index);
+      if (state.mode !== 'xml') {
+        // No further text is coming: the withheld marker tail is the real end.
+        if (state.pending !== '') yield { type: 'text-delta', index, text: state.pending };
+        continue;
+      }
+      const fullState = state.prose + state.xml;
+      const strippedState = toolNames === undefined || toolNames.size === 0 ? stripLeakedJson(fullState) : undefined;
+      if (strippedState !== undefined) {
+        note(`repair: stripped a tool_call wrapper before a JSON payload (${reason})`);
+        yield { type: 'text-delta', index, text: strippedState };
+        continue;
+      }
+      const parsed = toolNames !== undefined && toolNames.size > 0
+        ? parseLeakedCalls(fullState, toolNames, (why) => {
+          if (realCalls === 0) note(`repair: kept a literal tool_call block (${reason}): ${why}`);
+        })
+        : undefined;
+      if (parsed === undefined) {
+        if (state.xml !== '') yield { type: 'text-delta', index, text: state.xml };
+        continue;
+      }
+      if (realCalls > 0) {
+        note(`repair: dropped ${parsed.calls.length} literal tool_call block(s) duplicating a real call (${reason})`);
+        yield { type: 'block-end', index, block: { type: 'text', text: parsed.before } };
+        continue;
+      }
+      synthesized += parsed.calls.length;
+      note(`repair: recovered ${parsed.calls.length} tool call(s) (${reason})`);
+      yield { type: 'block-end', index, block: { type: 'text', text: parsed.before } };
+      for (const call of parsed.calls) for (const out of callChunks(call)) yield out;
+    }
+  }
+
   for await (const chunk of source) {
     if (chunk === null || typeof chunk !== 'object') { yield chunk; continue; }
-    if (typeof chunk.index === 'number') maxIndex = Math.max(maxIndex, chunk.index);
+    if (typeof chunk.index === 'number') {
+      maxIndex = Math.max(maxIndex, chunk.index);
+      if (chunk.type === 'block-start' && typeof chunk.blockType === 'string') {
+        blockTypes.set(chunk.index, chunk.blockType);
+      }
+    }
 
     if (chunk.type === 'text-delta') {
+      // Assistant text only. Some providers stream reasoning through the same
+      // delta type; rewriting a sample quoted in thinking would fire a tool the
+      // model never asked for, so anything labelled non-text passes through.
+      const kind = blockTypes.get(chunk.index);
+      if (kind !== undefined && kind !== 'text') { yield chunk; continue; }
       let state = texts.get(chunk.index);
       if (state === undefined) {
         state = { pending: '', xml: '', prose: '', mode: 'normal', block: undefined };
@@ -344,45 +407,15 @@ export async function* repairStream(source, options) {
 
     if (chunk.type === 'usage') {
       // Text blocks still open at usage time have no block-end of their own.
-      for (const [index, state] of texts) {
-        texts.delete(index);
-        if (state.mode !== 'xml') {
-          // Flush the hold-back window: no further text is coming, so whatever
-          // was withheld for marker detection is the real end of the message.
-          if (state.pending !== '') yield { type: 'text-delta', index, text: state.pending };
-          continue;
-        }
-        const fullState = state.prose + state.xml;
-        const strippedState = toolNames === undefined || toolNames.size === 0 ? stripLeakedJson(fullState) : undefined;
-        if (strippedState !== undefined) {
-          note('repair: stripped a tool_call wrapper before a JSON payload (no block-end)');
-          yield { type: 'text-delta', index, text: strippedState };
-          continue;
-        }
-        const parsed = toolNames !== undefined && toolNames.size > 0
-          ? parseLeakedCalls(state.prose + state.xml, toolNames, (reason) => {
-            if (realCalls === 0) note(`repair: kept a literal tool_call block (no block-end): ${reason}`);
-          })
-          : undefined;
-        if (parsed === undefined) {
-          if (state.xml !== '') yield { type: 'text-delta', index, text: state.xml };
-          continue;
-        }
-        if (realCalls > 0) {
-          note(`repair: dropped ${parsed.calls.length} literal tool_call block(s) duplicating a real call (no block-end)`);
-          yield { type: 'block-end', index, block: { type: 'text', text: parsed.before } };
-          continue;
-        }
-        synthesized += parsed.calls.length;
-        note(`repair: recovered ${parsed.calls.length} tool call(s) without block-end`);
-        yield { type: 'block-end', index, block: { type: 'text', text: parsed.before } };
-        for (const call of parsed.calls) for (const out of callChunks(call)) yield out;
-      }
+      yield* endOpenTexts('no block-end');
       yield chunk;
       continue;
     }
 
     if (chunk.type === 'finish') {
+      // A provider may end the stream without usage or a text block-end; close
+      // what is still open before deciding the finish reason.
+      yield* endOpenTexts('finish without block-end');
       // Switching to `tool-calls` is what tells the loop a tool round happened.
       if (synthesized > 0 && chunk.reason && chunk.reason.kind === 'stop') {
         yield { ...chunk, reason: { kind: 'tool-calls' } };
