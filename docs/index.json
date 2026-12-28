@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Koicik DSH plugins",
+    "zh": "Koicik 的 DSH 插件"
+  },
+  "description": {
+    "en": "Self-hosted plugin market index maintained by Koicik.",
+    "zh": "由 Koicik 自建的插件市场索引。"
+  },
+  "metadata": {
+    "categories": {
+      "model": {
+        "title": {
+          "en": "Models & Providers",
+          "zh": "模型与账号接入"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-auto-effort-think",
+      "title": {
+        "en": "Koicik/dsh-auto-effort-think",
+        "zh": "Koicik/dsh-auto-effort-think"
+      },
+      "description": {
+        "en": "Local-first rule-based automatic reasoning-effort selection for DeepSeek Harness, clamps each call to the model's declared vocabulary, learns locally from past retried turns to conservatively nudge a level up, and lowers cheap host calls such as session title and context compaction to a configurable cheap level (off by default).",
+        "zh": "本地规则自动判定 DeepSeek Harness 的思考强度档位，按模型声明的档位词表钳位，依据本机历史被重发记录保守上调至多一档，并把会话标题、上下文压缩等廉价宿主调用降到可配置的廉价档（默认 off）。"
+      },
+      "icon": "https://raw.githubusercontent.com/Koicik/dsh-auto-effort-think/main/assets/icon-180.png",
+      "homepage": "https://github.com/Koicik/dsh-auto-effort-think",
+      "repository": {
+        "url": "https://github.com/Koicik/dsh-auto-effort-think"
+      },
+      "metadata": {
+        "category": "model",
+        "keywords": [
+          "dsh",
+          "deepseek-harness",
+          "reasoning-effort",
+          "thinking"
+        ],
+        "labels": [],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.1.8",
+          "publishTimestamp": 1798417456,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Koicik/dsh-auto-effort-think",
+            "commit": "8b2a8b3a14ed9e93201eb5331b7b5846876921ae"
+          },
+          "engines": {
+            "dsh": ">=0.4.0-alpha.2"
+          }
+        }
+      ]
+    }
+  ]
+}
