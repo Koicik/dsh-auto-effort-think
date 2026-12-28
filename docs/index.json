@@ -47,12 +47,12 @@
       },
       "versions": [
         {
-          "version": "0.1.8",
-          "publishTimestamp": 1798417456,
+          "version": "0.1.9",
+          "publishTimestamp": 1798423920,
           "source": {
             "type": "git",
             "url": "https://github.com/Koicik/dsh-auto-effort-think",
-            "commit": "8b2a8b3a14ed9e93201eb5331b7b5846876921ae"
+            "commit": "a9ca17461c1ff15de3f18055de8b400e6d52f086"
           },
           "engines": {
             "dsh": ">=0.4.0-alpha.2"
