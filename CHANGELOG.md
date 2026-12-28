@@ -2,6 +2,14 @@
 
 本项目遵循语义化版本（SemVer）。
 
+## 0.2.0 — 2026-12-28
+
+- 新增工具调用泄漏修复（`repairToolCalls`，默认开启）：某些提示式工具调用的后端（本机 Strata + Qwen4）在模型先写一段正文、再把 `<tool_call><function=…><parameter=…>` 块接到后面时，解析器会漏掉整块，整段 XML 落进正文。插件现在挂在官方 `llm/stream` 瀑布上，把这种块重新发成真正的 `tool-call` 块，并把正文里的 XML 裁掉。
+- 只在三条同时成立时才改写：块位于正文末尾（后面只有空白）、每个 `<function=…>` 都能对得上本次请求实际声明的工具（自动剥离 `tools.` 前缀）、本条消息本来没有任何真的工具调用。任一不成立就原样回放，普通正文、代码示例、以及讨论这个格式的文字都不动。
+- 参数按原样转成 JSON：能当 JSON 读的值（数组/对象/数字/布尔）解析成结构，其余保留原始字符串；多行命令里的换行不丢。
+- 离线回归：`npm test` 用本机历史会话里 15 段真实泄漏文本做夹具，覆盖恢复、以及“不该动”的反例（正文提到该格式、真调用并存、未知工具名、块后还有正文、delta-only 流）。
+- 诊断：进程内首次拦截到 `llm/stream` 时向 `data/auto-effort-think-debug.log` 写一行 `repair: llm/stream armed …`，用于确认瀑布真的通到本插件。
+
 ## 0.1.9 — 2026-12-28
 
 - 发布工程化：新增 GitHub Actions 工作流 `.github/workflows/publish-npm.yml`，推送 `v*` tag 即自动发布到 npm（校验 tag 与 `package.json` 版本一致，带 provenance 签名，发布前跑语法检查与 `npm pack --dry-run` 预览）。也支持手动触发，可选 dry-run。

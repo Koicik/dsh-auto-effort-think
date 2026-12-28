@@ -19,6 +19,7 @@ export const DEFAULT_CONFIG = {
   learnRetryRatio: 0.35,
   learnMaxShift: 1,
   learnMaxSamples: 500,
+  repairToolCalls: true,
 };
 
 /**
@@ -48,6 +49,8 @@ export const Config = z.object({
   learnMaxShift: z.number().step(1).min(0).max(3).default(DEFAULT_CONFIG.learnMaxShift).volatile(),
   /** Rolling cap on stored local samples. */
   learnMaxSamples: z.number().step(1).min(0).default(DEFAULT_CONFIG.learnMaxSamples).volatile(),
+  /** Recover tool calls a prompt-style provider leaves as plain `<tool_call>` text. */
+  repairToolCalls: z.boolean().default(DEFAULT_CONFIG.repairToolCalls).volatile(),
 });
 
 /** Normalize one plain (already unwrapped) config onto the defaults. */
@@ -59,6 +62,7 @@ export function normalizeConfig(plain) {
   cfg.trace = cfg.trace === true;
   cfg.auxDowngrade = cfg.auxDowngrade !== false;
   cfg.learnEnabled = cfg.learnEnabled !== false;
+  cfg.repairToolCalls = cfg.repairToolCalls !== false;
   const clampInt = (value, min, max, fallback) => {
     const n = Number.parseInt(value, 10);
     if (!Number.isFinite(n)) return fallback;

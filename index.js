@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { AUTO, classify, resolveCallEffort, withAutoEffort } from './src/policy.js';
 import { loadSamples, persistSamples } from './src/learn-store.js';
 import { FACADE, adapterFacade, facades } from './src/facade.js';
+import { repairHook } from './src/repair.js';
 import { Config, readConfig } from './src/config.js';
 
 export { Config, readConfig };
@@ -255,6 +256,7 @@ export function apply(ctx, rawConfig) {
   /** Route registrations replaced by this plugin, so unload can put them back. */
   /** @type {Array<{route: string, facade: object, registration: object}>} */
   const installed = [];
+  let repairArmed = false;
 
   const install = () => {
     const llm = ctx.get('llm');
@@ -317,6 +319,28 @@ export function apply(ctx, rawConfig) {
   ctx.on('llm/adapters-updated', () => {
     install();
     void selfCheck();
+  });
+
+  // Recovery for prompt-style tool calling: a provider that misses a
+  // `<tool_call>` block the model wrote after a preamble leaks the block as
+  // assistant text. The documented `llm/stream` waterfall is the one seam that
+  // can repair it without touching the adapter, the request, or the tool loop.
+  ctx.on('llm/stream', (options, next) => {
+    if (config.repairToolCalls === false) return next();
+    // One unconditional line per process: the only way to prove the waterfall
+    // really reaches this plugin without turning on the full trace.
+    if (!repairArmed) {
+      repairArmed = true;
+      appendLog(`[auto-effort-think] repair: llm/stream armed at ${new Date().toISOString()} provider=${String(options?.provider ?? '-')} model=${String(options?.model ?? '-')}\n`);
+    }
+    // Reach the downstream chain exactly once: a second `next()` would replay it.
+    const source = next();
+    try {
+      return repairHook(source, options, (message) => trace(message));
+    } catch (error) {
+      ctx.logger?.warn?.('[auto-effort-think] tool-call repair skipped', error);
+      return source;
+    }
   });
   ctx.on('loader/volatile-update', () => {
     config = readConfig(rawConfig);

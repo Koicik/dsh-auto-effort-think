@@ -18,3 +18,4 @@
         learnRetryRatio: 0.35
         learnMaxShift: 1
         learnMaxSamples: 500
+        repairToolCalls: true

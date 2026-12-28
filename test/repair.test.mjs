@@ -1,0 +1,128 @@
+// Offline checks for the tool-call leak repair. Run: node test/repair.test.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { repairStream, parseLeakedCalls } from '../src/repair.js';
+
+const OPEN = '<' + 'tool_call>';
+const CLOSE = '<' + '/tool_call>';
+const FN = '<' + 'function=';
+const FNC = '<' + '/function>';
+const PAR = '<' + 'parameter=';
+const PARC = '<' + '/parameter>';
+
+const fixtures = JSON.parse(fs.readFileSync(new URL('./leak-fixtures.json', import.meta.url), 'utf8'));
+const TOOLS = new Set(['skill', 'pwsh', 'read', 'user_terminal_list', 'web_search', 'ask_user_question', 'run_code',
+  'mnemon_recall', 'load_workspace_dependencies', 'mnemon_document']);
+
+async function drive(chunks, tools = TOOLS) {
+  async function* source() { for (const c of chunks) yield c; }
+  const out = [];
+  for await (const c of repairStream(source(), { toolNames: tools, trace: () => {} })) out.push(c);
+  return out;
+}
+
+const fold = (chunks) => {
+  const blocks = [];
+  let finish;
+  let text = '';
+  for (const c of chunks) {
+    if (c.type === 'text-delta') text += c.text;
+    if (c.type === 'block-end') blocks.push(c.block);
+    if (c.type === 'finish') finish = c.reason;
+  }
+  return { blocks, finish, text };
+};
+
+const asChunks = (full, splits = [0.33, 0.66]) => {
+  const cuts = splits.map((f) => Math.floor(full.length * f));
+  const parts = [];
+  let prev = 0;
+  for (const cut of cuts) { parts.push(full.slice(prev, cut)); prev = cut; }
+  parts.push(full.slice(prev));
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'reasoning' },
+    { type: 'reasoning-delta', index: 0, text: 'thinking' },
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'thinking' } },
+    { type: 'block-start', index: 1, blockType: 'text' },
+  ];
+  for (const p of parts) chunks.push({ type: 'text-delta', index: 1, text: p });
+  chunks.push({ type: 'block-end', index: 1, block: { type: 'text', text: full } });
+  chunks.push({ type: 'usage', usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } });
+  chunks.push({ type: 'finish', reason: { kind: 'stop' }, replayState: { response: { kind: 'x' }, blocks: [{}, {}] } });
+  return chunks;
+};
+
+let checked = 0;
+
+// 1. Real leaked turns split into recoverable and literal (prose quoting the format).
+for (const fx of fixtures) {
+  const recoverable = fx.realCalls === 0 && parseLeakedCalls(fx.text, TOOLS) !== undefined;
+  const { blocks, finish, text } = fold(await drive(asChunks(fx.text)));
+  const calls = blocks.filter((b) => b.type === 'tool-call');
+  const texts = blocks.filter((b) => b.type === 'text');
+  if (recoverable) {
+    const expected = parseLeakedCalls(fx.text, TOOLS);
+    assert.ok(calls.length >= 1, `no call recovered for ${fx.session}`);
+    assert.equal(finish.kind, 'tool-calls', `finish not upgraded for ${fx.session}`);
+    assert.ok(!text.includes(OPEN), `raw marker still streamed for ${fx.session}`);
+    assert.equal(texts.length, 1);
+    assert.ok(!texts[0].text.includes(OPEN), `block text still carries the marker for ${fx.session}`);
+    assert.equal(texts[0].text, expected.before, `preamble mismatch for ${fx.session}`);
+    for (const call of calls) {
+      assert.ok(TOOLS.has(call.name), `unknown tool name ${call.name}`);
+      assert.doesNotThrow(() => JSON.parse(call.arguments));
+    }
+    checked++;
+  } else {
+    assert.equal(calls.length, 0, `unexpected call synthesized for ${fx.session}`);
+    assert.equal(texts[0].text, fx.text, `literal text was mangled for ${fx.session}`);
+    checked++;
+  }
+}
+
+// 2. A turn that already had genuine calls keeps its text verbatim.
+for (const fx of fixtures) {
+  if (fx.realCalls === 0) continue;
+  const chunks = asChunks(fx.text);
+  const withCall = chunks.slice(0, -2).concat([
+    { type: 'block-start', index: 2, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 2, id: 'call_x', name: 'pwsh', argumentsDelta: '{}' },
+    { type: 'block-end', index: 2, block: { type: 'tool-call', id: 'call_x', name: 'pwsh', arguments: '{}' } },
+    chunks.at(-2), chunks.at(-1),
+  ]);
+  const { blocks } = fold(await drive(withCall));
+  const texts = blocks.filter((b) => b.type === 'text');
+  assert.ok(texts[0].text.includes(OPEN), 'literal text next to a real call must not be rewritten');
+  checked++;
+}
+
+// 3. An unresolvable function name stays text.
+const unknown = 'preamble' + OPEN + FN + 'tools.nope>' + PAR + 'x>' + '\n1\n' + PARC + FNC + CLOSE;
+assert.equal(parseLeakedCalls(unknown, TOOLS), undefined);
+
+// 4. Prose after the closing tag stays text.
+const trailing = 'preamble' + OPEN + FN + 'tools.skill>' + PAR + 'name>' + '\noffice\n' + PARC + FNC + CLOSE + ' and then some words';
+assert.equal(parseLeakedCalls(trailing, TOOLS), undefined);
+
+// 5. Ordinary prose streams through untouched.
+const plain = 'just a normal answer with <tool_like> text and no call.';
+const plainOut = fold(await drive(asChunks(plain)));
+assert.equal(plainOut.text, plain);
+assert.equal(plainOut.finish.kind, 'stop');
+
+// 6. Delta-only providers (no text block-end) are repaired before usage.
+const noBlockEnd = asChunks(fixtures.find((f) => f.realCalls === 0).text).filter((c) => !(c.type === 'block-end' && c.block?.type === 'text'));
+const noBlockEndOut = fold(await drive(noBlockEnd));
+assert.ok(noBlockEndOut.blocks.some((b) => b.type === 'tool-call'));
+assert.equal(noBlockEndOut.finish.kind, 'tool-calls');
+
+// 7. Parameter values: JSON structures parse, free text stays a string.
+const mixed = 'pre' + OPEN + FN + 'tools.ask_user_question>' + PAR + 'questions>' + '\n[{"label":"a"}]' + PARC + PAR + 'note>' + '\nline1\nline2\n' + PARC + FNC + CLOSE;
+const parsed = parseLeakedCalls(mixed, TOOLS);
+assert.equal(parsed.calls.length, 1);
+const args = JSON.parse(parsed.calls[0].arguments);
+assert.deepEqual(args.questions, [{ label: 'a' }]);
+assert.equal(args.note, 'line1\nline2');
+assert.equal(parsed.before, 'pre');
+
+console.log(`repair test ok: fixtures=${fixtures.length} checked=${checked}`);
