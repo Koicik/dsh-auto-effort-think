@@ -17,8 +17,10 @@
  * <h2>Safety rules (all must hold before anything is rewritten)</h2>
  *
  * 1. The block sits at the very end of the text (nothing but whitespace after).
- * 2. Every `<function=…>` name resolves to a tool declared on this request
- *    (a leading `tools.` namespace prefix is stripped).
+ * 2. Every `<function=…>` name resolves: either to a tool declared on this
+ *    request (a leading `tools.` namespace prefix is stripped) → a direct
+ *    tool-call block; or, when the request declares only `run_code` (PTC
+ *    sessions), to a `run_code` program performing the call the model wrote.
  * 3. The message carried no genuine tool-call block of its own.
  *
  * When any rule fails the tap replays the swallowed text unchanged, so ordinary
@@ -32,6 +34,40 @@ const HOLD = OPEN.length - 1;
 
 const BLOCK_RE = /<tool_call>\s*<function=([^>\s]+)>([\s\S]*?)<\/function>\s*<\/tool_call>/g;
 const PARAM_RE = /<parameter=([^>\s]+)>([\s\S]*?)<\/parameter>/g;
+
+/** A plausible provider-side tool name, usable verbatim inside a PTC program. */
+const PTC_NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/**
+ * Resolve one leaked `<function=…>` name into the call we synthesize.
+ *
+ * - Declared on the request (with or without the `tools.` prefix): a direct
+ *   tool-call block, exactly what the provider would have produced.
+ * - Undeclared but the request declares `run_code` (PTC sessions declare only
+ *   that one meta-tool): rewrite into a `run_code` program that performs the
+ *   direct call the model wrote, e.g. `inspect(await tools.read({...}))`. This
+ *   keeps the session inside its declared vocabulary instead of emitting a
+ *   tool name the wire never advertised.
+ * - Anything else: unresolved — the text stays untouched.
+ */
+function resolveCall(name, toolNames) {
+  if (toolNames.has(name)) return { kind: 'direct', target: name };
+  if (name.startsWith('tools.')) {
+    const bare = name.slice(6);
+    if (toolNames.has(bare)) return { kind: 'direct', target: bare };
+    if (toolNames.has('run_code') && PTC_NAME_RE.test(bare)) return { kind: 'ptc', target: bare };
+  }
+  return undefined;
+}
+
+/** The `run_code` arguments performing one leaked direct call. */
+function ptcArguments(target, args) {
+  const description = typeof args.description === 'string' && args.description.trim() !== ''
+    ? args.description
+    : `Recovered direct call to tools.${target} after a parser leak`;
+  const code = `inspect(await tools.${target}(${JSON.stringify(args)}));`;
+  return JSON.stringify({ code, description });
+}
 
 /** Tool names declared on one request, with and without the `tools.` prefix. */
 export function collectToolNames(tools) {
@@ -62,32 +98,38 @@ function parameterValue(raw) {
  * Parse every tool-call block in `text` into native calls.
  * @param {string} text
  * @param {Set<string>} toolNames tools the request actually declared
+ * @param {(reason: string) => void} [onReject] why the text was left untouched
  * @returns {{calls: Array<{name: string, arguments: string}>, before: string, after: string}|undefined}
  *   `undefined` when the text is not exactly one preamble plus resolvable blocks.
  */
-export function parseLeakedCalls(text, toolNames) {
+export function parseLeakedCalls(text, toolNames, onReject) {
+  const reject = (reason) => {
+    if (typeof onReject === 'function') onReject(reason);
+    return undefined;
+  };
   BLOCK_RE.lastIndex = 0;
   const calls = [];
   let last = 0;
   let before;
   let match;
   while ((match = BLOCK_RE.exec(text)) !== null) {
-    const name = match[1];
-    const resolved = toolNames.has(name)
-      ? name
-      : name.startsWith('tools.') && toolNames.has(name.slice(6)) ? name.slice(6) : undefined;
-    if (resolved === undefined) return undefined;
+    const resolved = resolveCall(match[1], toolNames);
+    if (resolved === undefined) {
+      return reject(`function "${match[1]}" is neither declared nor PTC-rewritable`);
+    }
     if (before === undefined) before = text.slice(0, match.index);
     const args = {};
     PARAM_RE.lastIndex = 0;
     let param;
     while ((param = PARAM_RE.exec(match[2])) !== null) args[param[1]] = parameterValue(param[2]);
-    calls.push({ name: resolved, arguments: JSON.stringify(args) });
+    calls.push(resolved.kind === 'ptc'
+      ? { name: 'run_code', arguments: ptcArguments(resolved.target, args) }
+      : { name: resolved.target, arguments: JSON.stringify(args) });
     last = match.index + match[0].length;
   }
-  if (calls.length === 0) return undefined;
+  if (calls.length === 0) return reject('no tool_call block found');
   const after = text.slice(last);
-  if (after.trim() !== '') return undefined;
+  if (after.trim() !== '') return reject('prose follows the closing tag');
   return { calls, before, after };
 }
 
@@ -186,9 +228,11 @@ export async function* repairStream(source, options) {
 
       // Swallowed a `<tool_call>` marker: the whole block text decides what happens.
       const full = state.prose + state.xml;
-      const parsed = realCalls === 0 ? parseLeakedCalls(full, toolNames) : undefined;
+      const parsed = realCalls === 0
+        ? parseLeakedCalls(full, toolNames, (reason) => note(`repair: kept a literal tool_call block: ${reason}`))
+        : undefined;
       if (parsed === undefined) {
-        note('repair: kept a literal tool_call block in text');
+        if (realCalls > 0) note('repair: kept a literal tool_call block: the message already has real calls');
         if (state.xml !== '') yield { type: 'text-delta', index: chunk.index, text: state.xml };
         yield chunk;
         continue;
@@ -208,8 +252,11 @@ export async function* repairStream(source, options) {
       for (const [index, state] of texts) {
         texts.delete(index);
         if (state.mode !== 'xml') continue;
-        const parsed = realCalls === 0 ? parseLeakedCalls(state.prose + state.xml, toolNames) : undefined;
+        const parsed = realCalls === 0
+          ? parseLeakedCalls(state.prose + state.xml, toolNames, (reason) => note(`repair: kept a literal tool_call block (no block-end): ${reason}`))
+          : undefined;
         if (parsed === undefined) {
+          if (realCalls > 0) note('repair: kept a literal tool_call block (no block-end): the message already has real calls');
           if (state.xml !== '') yield { type: 'text-delta', index, text: state.xml };
           continue;
         }

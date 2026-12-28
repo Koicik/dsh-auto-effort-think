@@ -336,7 +336,12 @@ export function apply(ctx, rawConfig) {
     // Reach the downstream chain exactly once: a second `next()` would replay it.
     const source = next();
     try {
-      return repairHook(source, options, (message) => trace(message));
+      // Repair verdicts go to the log unconditionally (they are rare and short);
+      // stderr only when full tracing is on.
+      return repairHook(source, options, (message) => {
+        appendLog(`[auto-effort-think] ${message}\n`);
+        trace(message);
+      });
     } catch (error) {
       ctx.logger?.warn?.('[auto-effort-think] tool-call repair skipped', error);
       return source;

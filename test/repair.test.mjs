@@ -96,9 +96,15 @@ for (const fx of fixtures) {
   checked++;
 }
 
-// 3. An unresolvable function name stays text.
+// 3. An undeclared name: PTC-rewritten when run_code is declared, else kept.
 const unknown = 'preamble' + OPEN + FN + 'tools.nope>' + PAR + 'x>' + '\n1\n' + PARC + FNC + CLOSE;
-assert.equal(parseLeakedCalls(unknown, TOOLS), undefined);
+const ptcParsed = parseLeakedCalls(unknown, TOOLS);
+assert.ok(ptcParsed !== undefined, 'tools.nope should rewrite via run_code when run_code is declared');
+assert.equal(ptcParsed.calls[0].name, 'run_code');
+const ptcArgs = JSON.parse(ptcParsed.calls[0].arguments);
+assert.ok(ptcArgs.code.includes('inspect(await tools.nope('), 'ptc code must call the leaked tool');
+assert.ok(ptcArgs.description.trim() !== '', 'run_code description is required');
+assert.equal(parseLeakedCalls(unknown, new Set(['pwsh', 'read'])), undefined, 'no run_code declared: stays text');
 
 // 4. Prose after the closing tag stays text.
 const trailing = 'preamble' + OPEN + FN + 'tools.skill>' + PAR + 'name>' + '\noffice\n' + PARC + FNC + CLOSE + ' and then some words';
@@ -124,5 +130,37 @@ const args = JSON.parse(parsed.calls[0].arguments);
 assert.deepEqual(args.questions, [{ label: 'a' }]);
 assert.equal(args.note, 'line1\nline2');
 assert.equal(parsed.before, 'pre');
+
+// 8. PTC session end to end: a bare leak of tools.read with only run_code
+//    declared becomes exactly one run_code call carrying the model's intent.
+const RUN_CODE_ONLY = new Set(['run_code']);
+const ptcLeak = OPEN + FN + 'tools.read>' + PAR + 'file_path>' + '\nD:\\a\\b.txt\n' + PARC + FNC + CLOSE;
+const ptcOut = fold(await drive(asChunks(ptcLeak), RUN_CODE_ONLY));
+const ptcCalls = ptcOut.blocks.filter((b) => b.type === 'tool-call');
+assert.equal(ptcCalls.length, 1);
+assert.equal(ptcCalls[0].name, 'run_code');
+const runArgs = JSON.parse(ptcCalls[0].arguments);
+assert.ok(runArgs.code.includes('inspect(await tools.read({"file_path":"D:\\\\a\\\\b.txt"}))'), `unexpected code: ${runArgs.code}`);
+assert.ok(!ptcOut.text.includes(OPEN), 'leaked marker must not reach the text');
+assert.equal(ptcOut.finish.kind, 'tool-calls');
+
+// 9. Multiple PTC leaks become one run_code call per leaked block.
+const twoLeaks = OPEN + FN + 'tools.skill>' + PAR + 'name>' + '\noffice\n' + PARC + FNC + CLOSE + OPEN + FN + 'tools.pwsh>'
+  + PAR + 'description>' + '\nList files\n' + PARC + PAR + 'command>' + '\nGet-ChildItem\n' + PARC + FNC + CLOSE;
+const twoParsed = parseLeakedCalls(twoLeaks, RUN_CODE_ONLY);
+assert.equal(twoParsed.calls.length, 2);
+assert.ok(twoParsed.calls.every((c) => c.name === 'run_code'));
+const secondArgs = JSON.parse(twoParsed.calls[1].arguments);
+assert.equal(secondArgs.description, 'List files', 'leaked inner description becomes the run_code description');
+assert.ok(secondArgs.code.includes('Get-ChildItem'));
+
+// 10. A bare undeclared name (no tools. prefix) is never PTC-rewritten.
+const bareUnknown = OPEN + FN + 'read>' + PAR + 'file_path>' + '\nx\n' + PARC + FNC + CLOSE;
+assert.equal(parseLeakedCalls(bareUnknown, RUN_CODE_ONLY), undefined);
+
+// 11. A declared name next to run_code stays a direct call, not a rewrite.
+const declaredDirect = OPEN + FN + 'tools.read>' + PAR + 'file_path>' + '\nx\n' + PARC + FNC + CLOSE;
+const directParsed = parseLeakedCalls(declaredDirect, TOOLS);
+assert.equal(directParsed.calls[0].name, 'read');
 
 console.log(`repair test ok: fixtures=${fixtures.length} checked=${checked}`);
