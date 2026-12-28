@@ -41,6 +41,14 @@
  */
 
 const OPEN = '<tool_call>';
+const FN_TOKEN = '<function=';
+
+/**
+ * How much prose may follow a marker before it stops looking like a real leak.
+ * A genuine leak names its function right after the marker; a paragraph that
+ * merely mentions the format does not.
+ */
+const MARKER_PROBE = 128;
 
 const BLOCK_RE = /<tool_call>\s*<function=([^>\s]+)>([\s\S]*?)<\/function>\s*<\/tool_call>/g;
 const PARAM_RE = /<parameter=([^>\s]+)>([\s\S]*?)<\/parameter>/g;
@@ -274,7 +282,17 @@ export async function* repairStream(source, options) {
     return out;
   };
 
-  /** Build the native tool-call chunk triple for one parsed call. */
+  /**
+   * Build the native tool-call chunk triple for one parsed call.
+   *
+   * The synthesized block takes the next free index. A provider that later
+   * streams a block with that same index would collide — but nothing here can
+   * know which indexes are still to come, and moving the synthesized block to
+   * a high or negative index would guess at how the consumer keys blocks (map
+   * vs array slot). Leaving it adjacent keeps the ordering right and keeps the
+   * only real collision case to "same message, leaked block *and* a later
+   * parsed block", which a prefix-anchored parser rarely produces.
+   */
   const callChunks = (call) => {
     const index = ++maxIndex;
     const id = callId();
@@ -348,6 +366,16 @@ export async function* repairStream(source, options) {
       if (state.mode === 'xml') {
         // Everything after the marker belongs to the block being swallowed.
         state.xml += chunk.text;
+        // Release a marker that never named a function: it is prose describing
+        // the format, and holding it until the block ends would freeze the
+        // whole paragraph on screen for no benefit.
+        if (state.xml.length > MARKER_PROBE && !state.xml.includes(FN_TOKEN)) {
+          note('repair: released a tool_call marker that never named a function');
+          yield { type: 'text-delta', index: chunk.index, text: state.xml };
+          state.prose += state.xml;
+          state.xml = '';
+          state.mode = 'normal';
+        }
         continue;
       }
       state.pending += chunk.text;

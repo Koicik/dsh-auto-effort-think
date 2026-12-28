@@ -182,6 +182,49 @@ for (const blockType of ['reasoning', 'thinking']) {
   if (ms >= 1000) failures.push(`throughput detail: ${ms.toFixed(0)}ms for 100k chars`);
 }
 
+// 10. A paragraph that merely mentions the marker must not stay frozen until
+//     the block ends: the prose has to arrive while it streams.
+{
+  const tail = '这里只是说明格式，并没有真的调用任何工具，所以这段文字应该照常显示。'.repeat(4);
+  const out = await run([
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: OPEN },
+    { type: 'text-delta', index: 0, text: tail },
+  ], CLASSIC);
+  const emitted = out.filter((c) => c.type === 'text-delta').map((c) => c.text).join('');
+  check('mention-released', emitted.includes('这里只是说明'), `emitted=${emitted.length} chars`);
+  check('mention-marker-visible', emitted.startsWith(OPEN), 'marker was swallowed from prose');
+  check('mention-complete', emitted === OPEN + tail, `len=${emitted.length}`);
+}
+
+// 11. The probe must not disturb a genuine leak whose function follows at once.
+{
+  const out = await run([
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: '我先读。' + leak },
+    { type: 'block-end', index: 0, block: { type: 'text', text: '我先读。' + leak } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ], CLASSIC);
+  const res = fold(out);
+  check('probe-does-not-break-leak', res.calls.length === 1, `calls=${res.calls.length}`);
+  check('probe-prose', res.text === '我先读。', `text=${JSON.stringify(res.text)}`);
+}
+
+// 12. The text block delivered at block-end must equal what the deltas already
+//     said, otherwise a consumer that appends would show the text twice.
+{
+  const body = '正文一。' + leak;
+  const out = await run([
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: body },
+    { type: 'block-end', index: 0, block: { type: 'text', text: body } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ], CLASSIC);
+  const res = fold(out);
+  const blockText = out.filter((c) => c.type === 'block-end' && c.block?.type === 'text').at(-1)?.block.text;
+  check('block-text-matches-deltas', blockText === res.text, `block=${JSON.stringify(blockText)} deltas=${JSON.stringify(res.text)}`);
+}
+
   if (failures.length > 0) {
     console.error(`stream shapes FAILED: ${failures.length}\n` + failures.join('\n'));
     process.exit(1);
