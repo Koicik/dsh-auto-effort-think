@@ -223,6 +223,12 @@ export function parseLeakedCalls(text, toolNames, onReject) {
       : { name: resolved.target, arguments: JSON.stringify(args) });
     last = match.index + match[0].length;
   }
+  // A wrapper that opens and names a function but never closes is the most
+  // common near miss in practice (a truncated stream, or a model that drops the
+  // closing tag). Name it, otherwise the log reads as if no call text existed.
+  if (calls.length === 0 && text.includes(OPEN) && text.includes(FN_TOKEN)) {
+    return reject('the tool_call block is not closed');
+  }
   if (calls.length === 0) return reject('no tool_call block found');
   const after = text.slice(last);
   if (after.trim() !== '') return reject('prose follows the closing tag');

@@ -11,7 +11,7 @@
  *
  * Run: node test/stream-shapes.test.mjs
  */
-import { repairStream } from '../src/repair.js';
+import { repairStream, parseLeakedCalls } from '../src/repair.js';
 import { OPEN, FN, PAR, PARC, FNC, CLOSE } from './spec.mjs';
 
 const failures = [];
@@ -225,11 +225,22 @@ for (const blockType of ['reasoning', 'thinking']) {
   check('block-text-matches-deltas', blockText === res.text, `block=${JSON.stringify(blockText)} deltas=${JSON.stringify(res.text)}`);
 }
 
+// 13. The common near miss: a wrapper that names a function but never closes.
+//     It must be kept, and the log must say so instead of "no block found",
+//     because that wording makes a real leak attempt invisible in the trace.
+{
+  const text = '我这就读。' + OPEN + FN + 'read>' + PAR + 'file_path>\nx\n' + PARC + FNC;
+  let reason = '';
+  const got = parseLeakedCalls(text, CLASSIC, (why) => { reason = why; });
+  check('unclosed-kept', got === undefined, `got=${JSON.stringify(got && got.calls)}`);
+  check('unclosed-reason', reason === 'the tool_call block is not closed', `reason=${reason}`);
+}
+
   if (failures.length > 0) {
     console.error(`stream shapes FAILED: ${failures.length}\n` + failures.join('\n'));
     process.exit(1);
   }
-  console.log('stream shapes ok: 12 groups (reasoning/thinking passthrough, latency, partial marker, loose angle, finish-only ×2, bare delta, two blocks, throughput)');
+  console.log('stream shapes ok: 13 groups (reasoning/thinking passthrough, latency, partial marker, loose angle, finish-only ×2, bare delta, two blocks, throughput, mention-release, probe, block-text, unclosed-block)');
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });
