@@ -297,13 +297,22 @@ export async function* repairStream(source, options) {
         yield { type: 'block-end', index: chunk.index, block: { type: 'text', text: state.prose + stripped } };
         continue;
       }
-      const parsed = realCalls === 0
-        ? parseLeakedCalls(full, toolNames, (reason) => note(`repair: kept a literal tool_call block: ${reason}`))
+      const parsed = toolNames !== undefined && toolNames.size > 0
+        ? parseLeakedCalls(full, toolNames, (reason) => {
+          if (realCalls === 0) note(`repair: kept a literal tool_call block: ${reason}`);
+        })
         : undefined;
       if (parsed === undefined) {
-        if (realCalls > 0) note('repair: kept a literal tool_call block: the message already has real calls');
         if (state.xml !== '') yield { type: 'text-delta', index: chunk.index, text: state.xml };
         yield chunk;
+        continue;
+      }
+      if (realCalls > 0) {
+        // The message already carries a real call: this trailing literal block
+        // repeats what the model did, so drop the XML instead of re-emitting it
+        // as prose. No call is added — the real one is already dispatched.
+        note(`repair: dropped ${parsed.calls.length} literal tool_call block(s) duplicating a real call`);
+        yield { type: 'block-end', index: chunk.index, block: { type: 'text', text: parsed.before } };
         continue;
       }
       synthesized += parsed.calls.length;
@@ -328,12 +337,18 @@ export async function* repairStream(source, options) {
           yield { type: 'text-delta', index, text: strippedState };
           continue;
         }
-        const parsed = realCalls === 0
-          ? parseLeakedCalls(state.prose + state.xml, toolNames, (reason) => note(`repair: kept a literal tool_call block (no block-end): ${reason}`))
+        const parsed = toolNames !== undefined && toolNames.size > 0
+          ? parseLeakedCalls(state.prose + state.xml, toolNames, (reason) => {
+            if (realCalls === 0) note(`repair: kept a literal tool_call block (no block-end): ${reason}`);
+          })
           : undefined;
         if (parsed === undefined) {
-          if (realCalls > 0) note('repair: kept a literal tool_call block (no block-end): the message already has real calls');
           if (state.xml !== '') yield { type: 'text-delta', index, text: state.xml };
+          continue;
+        }
+        if (realCalls > 0) {
+          note(`repair: dropped ${parsed.calls.length} literal tool_call block(s) duplicating a real call (no block-end)`);
+          yield { type: 'block-end', index, block: { type: 'text', text: parsed.before } };
           continue;
         }
         synthesized += parsed.calls.length;

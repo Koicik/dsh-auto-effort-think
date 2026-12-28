@@ -54,7 +54,7 @@ DSH 0.4.0 目前是预发布版（`alpha.x`），加载器对 `engines.dsh` 的�
 | `learnRetryRatio` | number | `0.35` | 同类提问被重发的占比达到该阈值时，上调一档。 |
 | `learnMaxShift` | number | `1` | 学习上调的最大档数（0–3）。 |
 | `learnMaxSamples` | number | `500` | 本地样本滚动保留上限。 |
-| `repairToolCalls` | boolean | `true` | 是否修复「工具调用被当正文」：把接在正文末尾的 `<tool_call>` 块重新发成真的工具调用；无工具的辅助调用则只剥掉包裹、交出里面的 JSON。只在证据明确（名字能解析 / 载荷就是一个完整 JSON）时才改写；PTC 会话里不带 `tools.` 前缀的裸名同样会被包成 `run_code` 程序。 |
+| `repairToolCalls` | boolean | `true` | 是否修复「工具调用被当正文」：把接在正文末尾的 `<tool_call>` 块重新发成真的工具调用；无工具的辅助调用则只剥掉包裹、交出里面的 JSON。只在证据明确（名字能解析 / 载荷就是一个完整 JSON）时才改写；PTC 会话里不带 `tools.` 前缀的裸名同样会被包成 `run_code` 程序；同一条消息里已有真实调用时，末尾重复的字面块会被裁掉，不再显示成正文。 |
 
 设置面板暴露常用开关（启用、廉价调用降档及其目的/档位、调试日志、学习总开关）；`learnMinSamples`、`learnRetryRatio`、`learnMaxShift`、`learnMaxSamples` 为高级参数，面板不提供控件，需在补丁配置（`cordis.patch.yml` 或 profile 覆盖）中调整。
 

@@ -80,7 +80,7 @@ for (const fx of fixtures) {
   }
 }
 
-// 2. A turn that already had genuine calls keeps its text verbatim.
+// 2. A turn that already had genuine calls never gains a second call.
 for (const fx of fixtures) {
   if (fx.realCalls === 0) continue;
   const chunks = asChunks(fx.text);
@@ -91,10 +91,29 @@ for (const fx of fixtures) {
     chunks.at(-2), chunks.at(-1),
   ]);
   const { blocks } = fold(await drive(withCall));
-  const texts = blocks.filter((b) => b.type === 'text');
-  assert.ok(texts[0].text.includes(OPEN), 'literal text next to a real call must not be rewritten');
+  assert.equal(blocks.filter((b) => b.type === 'tool-call').length, 1, `extra call synthesized for ${fx.session}`);
   checked++;
 }
+
+// 2b. A real call first, then a trailing literal block that repeats it: the XML
+//     must be dropped from the transcript, without adding a second call.
+const lateBlock = 'preamble' + OPEN + FN + 'tools.read>' + PAR + 'file_path>' + '\nx\n' + PARC + FNC + CLOSE;
+const callFirst = [
+  { type: 'block-start', index: 0, blockType: 'tool-call' },
+  { type: 'tool-call-delta', index: 0, id: 'c0', name: 'read', argumentsDelta: '{"file_path":"x"}' },
+  { type: 'block-end', index: 0, block: { type: 'tool-call', id: 'c0', name: 'read', arguments: '{"file_path":"x"}' } },
+  { type: 'block-start', index: 1, blockType: 'text' },
+  { type: 'text-delta', index: 1, text: 'preamble' },
+  { type: 'text-delta', index: 1, text: lateBlock.slice('preamble'.length) },
+  { type: 'block-end', index: 1, block: { type: 'text', text: lateBlock } },
+  { type: 'usage', usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } },
+  { type: 'finish', reason: { kind: 'tool-calls' } },
+];
+const dupOut = fold(await drive(callFirst));
+assert.equal(dupOut.blocks.filter((b) => b.type === 'tool-call').length, 1, 'the real call must not be duplicated');
+assert.equal(dupOut.text, 'preamble', 'the trailing literal block must be dropped from the text');
+assert.ok(!dupOut.text.includes(OPEN), 'no marker may survive next to a real call');
+checked++;
 
 // 3. An undeclared name: PTC-rewritten when run_code is declared, else kept.
 const unknown = 'preamble' + OPEN + FN + 'tools.nope>' + PAR + 'x>' + '\n1\n' + PARC + FNC + CLOSE;
