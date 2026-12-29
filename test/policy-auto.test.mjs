@@ -145,10 +145,11 @@ if (!isTrivial('你好') || !isTrivial('收到！') || isTrivial('你好，帮�
 if (!isFollowup('继续') || !isFollowup('continue') || !isFollowup('同上') || isFollowup('把日志按小时切分')) {
   failures.push('isFollowup boundaries moved');
 }
-// Known-loose boundary, pinned so a silent widening shows up as a diff: a 20-char
-// sentence that merely starts with 继续 counts as a follow-up and inherits the
-// route default instead of being classified on its own task words.
-if (!isFollowup('继续写一个完整的脚本实现')) failures.push('follow-up boundary narrowed (review the 20-char rule)');
+// A follow-up earns the route default only when it states nothing of its own:
+// a short sentence that opens with 继续 but names a task is classified on its
+// own task words instead of inheriting the previous turn's level.
+if (isFollowup('继续写一个完整的脚本实现')) failures.push('a follow-up carrying task words must not inherit the route default');
+if (!isFollowup('继续') || !isFollowup('照刚才的思路接着往下')) failures.push('a bare follow-up must still be recognised');
 
 if (ruleLevel(TEXTS.hello) !== 'off') failures.push('hello must classify off');
 if (ruleLevel(TEXTS.code) !== 'high') failures.push('code intent must floor at high');

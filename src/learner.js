@@ -38,8 +38,3 @@ export function bucketShift(samples, bucket, opts = {}) {
   if (ratio >= retryRatio) return Math.max(0, Math.floor(maxShift));
   return 0;
 }
-
-/** Total stored sample count (for the settings display). */
-export function sampleCount(samples) {
-  return Array.isArray(samples) ? samples.length : 0;
-}

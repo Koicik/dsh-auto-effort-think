@@ -24,7 +24,7 @@
 import { appendFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { AUTO, classify, resolveCallEffort, withAutoEffort } from './src/policy.js';
+import { AUTO, classify, hasCode, resolveCallEffort, withAutoEffort } from './src/policy.js';
 import { loadSamples, persistSamples } from './src/learn-store.js';
 import { FACADE, adapterFacade, facades } from './src/facade.js';
 import { repairHook } from './src/repair.js';
@@ -117,9 +117,6 @@ export function apply(ctx, rawConfig) {
   /** Local learning samples (loaded from disk), pending per-turn sample not yet closed. */
   let samples = loadSamples(config.learnMaxSamples).samples;
   const pendingBySession = new Map();
-
-  /** Fenced/inline code carries no natural-language intent. */
-  const hasCode = (text) => typeof text === 'string' && (/```/.test(text) || /`[^`]+`/.test(text));
 
   /** Close one pending sample: fold it into the local sample list and persist. */
   const flushSession = (sessionId) => {

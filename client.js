@@ -31,12 +31,12 @@ window.__ModuleLoader__.load({
 
     const LEVEL_CHOICES = ['off', 'low', 'high', 'xhigh'];
 
-    /** Short description of each level, matching this machine's Strata budgets. */
+    /** What each level costs; the token budget itself lives in the model config. */
     const LEVEL_HINTS = {
       off: '关闭思考（不发推理内容）',
-      low: '低（512 token 预算）',
-      high: '高（1500 token 预算）',
-      xhigh: '极高（不设预算上限）',
+      low: '低（省时，日常问答）',
+      high: '高（多步分析、写代码）',
+      xhigh: '极高（难题硬啃，最慢）',
     };
 
     const STYLE = `

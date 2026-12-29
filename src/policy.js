@@ -184,6 +184,18 @@ function stripCode(text) {
   return text.replace(FENCED_CODE, ' ').replace(INLINE_CODE, ' ');
 }
 
+/**
+ * Whether one text carries fenced or inline code. Code is stripped before rule
+ * matching, so the caller needs the same test to tell "text about code" from
+ * "code pasted in" without re-declaring the patterns.
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function hasCode(text) {
+  const t = typeof text === 'string' ? text : '';
+  return /```/.test(t) || /`[^`]+`/.test(t);
+}
+
 /** Short follow-up that leans on the previous turn rather than stating a task. */
 const FOLLOWUP_PATTERNS = [
   /继续/, /接着/, /然后/, /同上/, /再来/, /往下/, /补充一下/, /按你/, /你刚才/, /刚才说/, /按上面/, /上面说/, /如上/, /接着说/,
@@ -199,7 +211,15 @@ const FOLLOWUP_PATTERNS = [
 export function isFollowup(text) {
   const t = typeof text === 'string' ? text.trim() : '';
   if (t === '' || t.length > 20) return false;
-  return FOLLOWUP_PATTERNS.some((re) => re.test(t));
+  if (!FOLLOWUP_PATTERNS.some((re) => re.test(t))) return false;
+  // "继续写一个完整的脚本实现" opens with 继续 but states a task of its own. A
+  // follow-up inherits the previous turn, so any task word disqualifies it and
+  // the sentence is classified on its own merits instead of inheriting `low`.
+  const body = stripCode(t);
+  const taskWord = XHIGH_PATTERNS.some((re) => re.test(body))
+    || CODE_PATTERNS.some((re) => re.test(body))
+    || HIGH_PATTERNS.some((re) => re.test(body));
+  return !taskWord;
 }
 
 /**
