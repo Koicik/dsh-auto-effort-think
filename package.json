@@ -1,6 +1,6 @@
 {
   "name": "dsh-auto-effort-think",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "description": "Local-first, rule-based automatic reasoning effort for DeepSeek Harness, clamped to the model's declared vocabulary.",
   "icon": "./icon.svg",
   "license": "MIT",

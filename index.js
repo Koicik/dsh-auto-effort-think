@@ -239,13 +239,17 @@ export function apply(ctx, rawConfig) {
 
       // Counting must never break a request: a thrown record would take the
       // whole translate hook down with it, so it stays best-effort.
+      // Report what was actually put on the wire, not the raw decision: a
+      // decision equal to the requested level is never sent, so reporting it
+      // would read as "the plugin set high" when nothing changed.
+      const applied = level !== undefined && level !== options.reasoningEffort ? level : undefined;
       try {
         stats.record({
           provider,
           model,
           purpose: options.purpose,
           requested: options.reasoningEffort,
-          level,
+          level: applied,
           max: options.maxTokens ?? options.maxOutputTokens,
           subagent: subagent === true,
         });
@@ -350,28 +354,51 @@ export function apply(ctx, rawConfig) {
    * and the settings form keeps working.
    */
   const installStatsRoute = () => {
-    let connection;
-    try { connection = ctx.get('connection'); } catch { connection = undefined; }
-    const register = connection?.fetch?.register;
-    if (typeof register !== 'function') {
-      traceOnce('stats-no-bridge', 'stats route: connection.fetch.register unavailable');
-      return;
-    }
-    try {
-      ctx.effect(() => register.call(connection.fetch, {
-        path: '/api/auto-effort-think/stats',
-        methods: ['GET', 'HEAD'],
-        requestBody: 'buffered',
-        fetch: () => new Response(JSON.stringify(stats.snapshot()), {
-          headers: {
-            'content-type': 'application/json; charset=utf-8',
-            'cache-control': 'no-store',
-          },
-        }),
-      }), 'auto-effort-think: stats route');
-    } catch (error) {
-      ctx.logger?.warn?.('[auto-effort-think] stats route unavailable', error);
-    }
+    // `ctx.get` returns undefined here: the plugin is applied before the host
+    // provides `connection`, so the bridge has to be awaited. `ctx.inject`
+    // runs the callback once the service exists, and never if it does not.
+    ctx.inject(['connection'], (scope) => {
+      const probe = [];
+      for (const name of ['connection', 'webServer', 'llm']) {
+        try {
+          const value = scope.get(name);
+          probe.push(`${name}=${value === undefined
+            ? 'undefined'
+            : `${typeof value}${typeof value?.fetch?.register === 'function' ? '+fetch.register' : ''}${typeof value?.register === 'function' ? '+register' : ''}`}`);
+        } catch (error) {
+          probe.push(`${name}=throws:${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      appendLog(`[auto-effort-think] services: ${probe.join(' | ')}\n`);
+
+      const register = scope.connection?.fetch?.register;
+      if (typeof register !== 'function') {
+        appendLog('[auto-effort-think] stats route: connection.fetch.register unavailable\n');
+        return;
+      }
+      try {
+        scope.effect(() => register.call(scope.connection.fetch, {
+          path: '/api/auto-effort-think/stats',
+          methods: ['GET', 'HEAD'],
+          requestBody: 'buffered',
+          // `anonymous` on purpose: the panel runs inside the desktop renderer,
+          // where a request may reach the bridge without a page cookie, and the
+          // payload is a read-only count of level names. The webserver still
+          // applies its loopback / trusted-host / same-origin checks before any
+          // handler runs, so a wider network reader cannot reach it.
+          auth: 'anonymous',
+          fetch: () => new Response(JSON.stringify(stats.snapshot()), {
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'cache-control': 'no-store',
+            },
+          }),
+        }), 'auto-effort-think: stats route');
+        appendLog('[auto-effort-think] stats route: registered at /api/auto-effort-think/stats (auth=anonymous)\n');
+      } catch (error) {
+        appendLog(`[auto-effort-think] stats route: register failed ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    });
   };
 
   installStatsRoute();
