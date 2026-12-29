@@ -292,7 +292,8 @@ function shiftUp(depths, level, shift) {
  * @param {object} cfg normalized plugin config
  * @returns {string|undefined} level to send, or undefined to leave the request alone
  */
-export function resolveCallEffort({ requested, purpose, isSubagent, efforts, defaultEffort, text, samples, maxTokens }, cfg) {
+export function resolveCallEffort(input, cfg) {
+  const { requested, purpose, isSubagent, efforts, defaultEffort, text, samples, maxTokens, provider, model } = input;
   const depths = depthLevels(efforts);
   if (depths.length === 0) return undefined;
   const canOff = idsOf(efforts).includes('off');
@@ -307,6 +308,21 @@ export function resolveCallEffort({ requested, purpose, isSubagent, efforts, def
       ? 'high'
       : depths[depths.length - 1];
 
+  const chosen = decideLevel({ requested, purpose, isSubagent, efforts, text, samples, maxTokens, depths, canOff, fallback }, cfg);
+  // A per-model bound applies to whatever the rules decided: a local model that
+  // cannot use the extra depth should not be handed it, and a route the user
+  // trusts with the strongest level should not be capped by a generic rule.
+  return applyModelBounds(chosen, depths, provider, model, cfg);
+}
+
+/**
+ * The level this call should carry before per-model bounds, or `undefined`
+ * when the request must be left exactly as the caller wrote it.
+ * @param {object} input resolved facts for one request
+ * @param {object} cfg normalized plugin config
+ * @returns {string|undefined}
+ */
+function decideLevel({ requested, purpose, isSubagent, efforts, text, samples, maxTokens, depths, canOff, fallback }, cfg) {
   // A request that may only write a handful of tokens cannot afford thinking:
   // the reasoning eats the whole output budget and the reply comes back empty
   // (Strata: `thinking capped at 8 of max_tokens 16 ... has no answer`).
@@ -354,4 +370,73 @@ export function resolveCallEffort({ requested, purpose, isSubagent, efforts, def
   }
   const base = clampEffort(rule, depths, fallback);
   return shiftUp(depths, base, shift);
+}
+
+/**
+ * Match one `provider/model` rule pattern; `*` stands for any run of characters.
+ * @param {string} pattern
+ * @param {string} value
+ * @returns {boolean}
+ */
+function globMatch(pattern, value) {
+  if (typeof pattern !== 'string' || pattern === '') return false;
+  if (pattern === '*') return true;
+  if (!pattern.includes('*')) return pattern === value;
+  const escaped = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^\\s]*');
+  return new RegExp(`^${escaped}$`).test(value);
+}
+
+/**
+ * First level one rule list names for this route.
+ * @param {unknown} rules `["provider/model=level", ...]`
+ * @param {string} key `provider/model`
+ * @returns {string|undefined}
+ */
+export function modelRuleLevel(rules, key) {
+  if (!Array.isArray(rules) || typeof key !== 'string' || key === '/') return undefined;
+  for (const rule of rules) {
+    if (typeof rule !== 'string') continue;
+    const at = rule.lastIndexOf('=');
+    if (at <= 0) continue;
+    const pattern = rule.slice(0, at).trim();
+    const level = rule.slice(at + 1).trim();
+    if (!isLevelName(level)) continue;
+    if (globMatch(pattern, key)) return level;
+  }
+  return undefined;
+}
+
+/** Whether one name is a level this policy knows. */
+function isLevelName(level) {
+  return typeof level === 'string' && rankOf(level) >= 0;
+}
+
+/**
+ * Keep one resolved level inside the bounds a model rule sets.
+ *
+ * A ceiling wins over a floor: when both name levels that cross, the cheaper
+ * one applies — an over-eager rule must not spend more than the ceiling allows.
+ * @param {string|undefined} level resolved level (`undefined` = leave alone)
+ * @param {readonly string[]} depths declared depths
+ * @param {string} [provider]
+ * @param {string} [model]
+ * @param {object} cfg normalized plugin config
+ * @returns {string|undefined}
+ */
+export function applyModelBounds(level, depths, provider, model, cfg) {
+  if (level === undefined || typeof level !== 'string') return level;
+  if (depths.length === 0) return level;
+  const key = `${String(provider ?? '')}/${String(model ?? '')}`;
+  const cap = modelRuleLevel(cfg?.modelCaps, key);
+  const floor = modelRuleLevel(cfg?.modelFloors, key);
+  if (cap === undefined && floor === undefined) return level;
+
+  const capLevel = cap === undefined ? undefined : clampEffort(cap, depths, depths[depths.length - 1]);
+  const floorLevel = floor === undefined ? undefined : clampEffort(floor, depths, depths[0]);
+  let out = level;
+  if (capLevel !== undefined && rankOf(out) > rankOf(capLevel)) out = capLevel;
+  if (floorLevel !== undefined && rankOf(out) < rankOf(floorLevel)) {
+    out = capLevel !== undefined && rankOf(floorLevel) > rankOf(capLevel) ? capLevel : floorLevel;
+  }
+  return out;
 }

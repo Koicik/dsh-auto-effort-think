@@ -28,6 +28,7 @@ import { AUTO, classify, hasCode, resolveCallEffort, withAutoEffort } from './sr
 import { loadSamples, persistSamples } from './src/learn-store.js';
 import { FACADE, adapterFacade, facades } from './src/facade.js';
 import { repairHook } from './src/repair.js';
+import { createStats } from './src/stats.js';
 import { Config, readConfig } from './src/config.js';
 
 export { Config, readConfig };
@@ -202,6 +203,11 @@ export function apply(ctx, rawConfig) {
     subagentCache.delete(id);
   });
 
+  // Recent decisions, served to the settings panel over the shared `/api`
+  // bridge: the renderer cannot read host memory or the log file, so a counter
+  // the host answers is the only way to show what the policy just decided.
+  const stats = createStats();
+
   const policyDeps = {
     decorate(info) {
       return withAutoEffort(info);
@@ -222,12 +228,24 @@ export function apply(ctx, rawConfig) {
         text,
         samples,
         maxTokens: options.maxTokens ?? options.maxOutputTokens,
+        provider,
+        model,
       }, config);
       trace(
         'translate %s/%s purpose=%s requested=%s max=%s sub=%s -> %s',
         provider, model, String(options.purpose ?? '-'),
         String(options.reasoningEffort), String(options.maxTokens ?? options.maxOutputTokens ?? '-'), String(subagent), String(level),
       );
+
+      stats.record({
+        provider,
+        model,
+        purpose: options.purpose,
+        requested: options.reasoningEffort,
+        level,
+        max: options.maxTokens ?? options.maxOutputTokens,
+        subagent: subagent === true,
+      });
 
       // Record a local learning sample for the main auto path only; cheap calls
       // and subagent turns are excluded. Outcome (retry/error) is filled back
@@ -305,9 +323,11 @@ export function apply(ctx, rawConfig) {
         : [];
       const auto = resolveCallEffort({
         requested: 'auto', efforts: reasoning?.efforts, defaultEffort: reasoning?.defaultEffort, purpose: 'agent', samples,
+        provider, model,
       }, config);
       const aux = resolveCallEffort({
         requested: 'auto', efforts: reasoning?.efforts, defaultEffort: reasoning?.defaultEffort, purpose: config.auxPurposes[0] ?? 'session-title',
+        provider, model,
       }, config);
       traceOnce(`${provider}/${model}/${String(auto)}/${String(aux)}`,
         'self check: %s/%s efforts=[%s] default=%s auto=%s aux=%s',
@@ -318,6 +338,39 @@ export function apply(ctx, rawConfig) {
     }
   };
 
+  /**
+   * Serve the decision snapshot on the shared `/api` bridge.
+   *
+   * Optional by design: a deployment without the connection service (or an
+   * older host without that exact-route registry) simply has no stats panel,
+   * and the settings form keeps working.
+   */
+  const installStatsRoute = () => {
+    let connection;
+    try { connection = ctx.get('connection'); } catch { connection = undefined; }
+    const register = connection?.fetch?.register;
+    if (typeof register !== 'function') {
+      traceOnce('stats-no-bridge', 'stats route: connection.fetch.register unavailable');
+      return;
+    }
+    try {
+      ctx.effect(() => register.call(connection.fetch, {
+        path: '/api/auto-effort-think/stats',
+        methods: ['GET', 'HEAD'],
+        requestBody: 'buffered',
+        fetch: () => new Response(JSON.stringify(stats.snapshot()), {
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+          },
+        }),
+      }), 'auto-effort-think: stats route');
+    } catch (error) {
+      ctx.logger?.warn?.('[auto-effort-think] stats route unavailable', error);
+    }
+  };
+
+  installStatsRoute();
   install();
   void selfCheck();
   ctx.on('llm/adapters-updated', () => {

@@ -20,6 +20,8 @@ export const DEFAULT_CONFIG = {
   learnMaxShift: 1,
   learnMaxSamples: 500,
   repairToolCalls: true,
+  modelCaps: [],
+  modelFloors: [],
 };
 
 /**
@@ -51,6 +53,10 @@ export const Config = z.object({
   learnMaxSamples: z.number().step(1).min(0).default(DEFAULT_CONFIG.learnMaxSamples).volatile(),
   /** Recover tool calls a prompt-style provider leaves as plain `<tool_call>` text. */
   repairToolCalls: z.boolean().default(DEFAULT_CONFIG.repairToolCalls).volatile(),
+  /** Per-route ceilings, `provider/model=level`; `*` matches any run of characters. */
+  modelCaps: z.array(z.string()).default([...DEFAULT_CONFIG.modelCaps]).volatile(),
+  /** Per-route floors, same syntax as `modelCaps`; a ceiling wins when both cross. */
+  modelFloors: z.array(z.string()).default([...DEFAULT_CONFIG.modelFloors]).volatile(),
 });
 
 /** Normalize one plain (already unwrapped) config onto the defaults. */
@@ -63,6 +69,8 @@ export function normalizeConfig(plain) {
   cfg.auxDowngrade = cfg.auxDowngrade !== false;
   cfg.learnEnabled = cfg.learnEnabled !== false;
   cfg.repairToolCalls = cfg.repairToolCalls !== false;
+  cfg.modelCaps = normalizeRules(cfg.modelCaps);
+  cfg.modelFloors = normalizeRules(cfg.modelFloors);
   const clampInt = (value, min, max, fallback) => {
     const n = Number.parseInt(value, 10);
     if (!Number.isFinite(n)) return fallback;
@@ -74,6 +82,20 @@ export function normalizeConfig(plain) {
   const ratio = Number(cfg.learnRetryRatio);
   cfg.learnRetryRatio = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : DEFAULT_CONFIG.learnRetryRatio;
   return cfg;
+}
+
+/** Keep only well-formed `pattern=level` entries; anything else is ignored. */
+function normalizeRules(value) {
+  if (!Array.isArray(value)) return [];
+  const rules = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const rule = entry.trim();
+    const at = rule.lastIndexOf('=');
+    if (at <= 0 || at === rule.length - 1) continue;
+    rules.push(rule);
+  }
+  return rules;
 }
 
 /** Whether one parsed config value is a volatile reference. */

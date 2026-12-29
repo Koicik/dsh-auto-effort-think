@@ -28,6 +28,7 @@ window.__ModuleLoader__.load({
     const FIELDS = [
       'enabled', 'auxDowngrade', 'auxPurposes', 'auxLevel', 'trace', 'learnEnabled',
       'repairToolCalls', 'learnMinSamples', 'learnRetryRatio', 'learnMaxShift', 'learnMaxSamples',
+      'modelCaps', 'modelFloors',
     ];
 
     const PURPOSES = [
@@ -72,6 +73,13 @@ window.__ModuleLoader__.load({
       .dle-status-error { color: var(--dsw-alias-state-error-primary); }
       .dle-status-muted { color: var(--dsw-alias-label-secondary); }
       .dle-intro { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+      .dle-rule { box-sizing: border-box; width: 100%; max-width: 420px; padding: 6px 9px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; outline: none; }
+      .dle-stat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .dle-chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-base); }
+      .dle-stat-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+      .dle-stat-item { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+      .dle-stat-time { font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+      .dle-stat-route { font-weight: 500; }
     `;
 
     function Switch({ checked, onChange, label, disabled }) {
@@ -111,6 +119,44 @@ window.__ModuleLoader__.load({
       return Array.isArray(value) ? value : [];
     }
 
+    /** Split a comma/semicolon/newline separated rule list into trimmed entries. */
+    function splitRules(text) {
+      return text
+        .split(/[,;\n]+/)
+        .map((part) => part.trim().replace(/＝/g, '='))
+        .filter((part) => part !== '');
+    }
+
+    /**
+     * `provider/model=level` rule editor.
+     *
+     * The text box keeps its own value while focused: rewriting it from the
+     * parsed array on every keystroke would eat the separator the user is
+     * about to type.
+     */
+    function RulesField({ value, placeholder, onChange }) {
+      const items = asArray(value);
+      const joined = items.join(', ');
+      const [text, setText] = React.useState(joined);
+      const [focused, setFocused] = React.useState(false);
+      React.useEffect(() => {
+        if (!focused) setText(joined);
+      }, [joined, focused]);
+      return h('input', {
+        className: 'dle-rule',
+        type: 'text',
+        value: text,
+        placeholder,
+        spellCheck: false,
+        onFocus: () => setFocused(true),
+        onBlur: () => setFocused(false),
+        onChange: (event) => {
+          setText(event.target.value);
+          onChange(splitRules(event.target.value));
+        },
+      });
+    }
+
     function equal(a, b) {
       return JSON.stringify(a) === JSON.stringify(b);
     }
@@ -124,6 +170,34 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [message, setMessage] = React.useState(null);
       const serialized = JSON.stringify(value);
+
+      // Live decision snapshot from the host. The renderer cannot read host
+      // memory or the log file, so this reads the plugin's own `/api` route;
+      // a host without that bridge shows the reason and the form keeps working.
+      const [stats, setStats] = React.useState(null);
+      const [statsError, setStatsError] = React.useState(null);
+      React.useEffect(() => {
+        let alive = true;
+        const load = async () => {
+          try {
+            const response = await fetch('/api/auto-effort-think/stats', {
+              headers: { accept: 'application/json' },
+              cache: 'no-store',
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const body = await response.json();
+            if (!alive) return;
+            setStats(body);
+            setStatsError(null);
+          } catch (error) {
+            if (!alive) return;
+            setStatsError(error instanceof Error ? error.message : String(error));
+          }
+        };
+        void load();
+        const timer = setInterval(() => { void load(); }, 5000);
+        return () => { alive = false; clearInterval(timer); };
+      }, []);
 
       React.useEffect(() => {
         if (dirty) return;
@@ -150,6 +224,39 @@ window.__ModuleLoader__.load({
         setDirty(true);
         setMessage(null);
         setDraft({ ...(draft ?? value), [field]: next });
+      };
+
+      const clock = (iso) => {
+        const date = new Date(iso);
+        return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString('zh-CN', { hour12: false });
+      };
+
+      /** What the host just decided, newest first; nothing here is persisted. */
+      const renderStats = () => {
+        if (statsError !== null) {
+          return h('p', { className: 'dle-intro' }, `统计不可用：${statsError}（这条读数走宿主的 /api 路由，宿主没有暴露该通道时读不到，不影响其余设置。）`);
+        }
+        if (stats === null) return h('p', { className: 'dle-intro' }, '正在读取…');
+        const levels = stats.levels !== null && typeof stats.levels === 'object' ? stats.levels : {};
+        const routes = asArray(stats.routes);
+        const recent = asArray(stats.recent);
+        const levelKeys = Object.keys(levels);
+        return h('div', { className: 'dle-control' },
+          h('div', { className: 'dle-intro' },
+            `本进程累计 ${stats.total ?? 0} 次调用决策，最近一次 ${stats.lastAt ? clock(stats.lastAt) : '—'}`),
+          levelKeys.length === 0 ? null : h('div', { className: 'dle-stat-chips' },
+            levelKeys.map((level) => h('span', { className: 'dle-chip', key: level }, `${level} ${levels[level]}`))),
+          routes.length === 0 ? null : h('div', { className: 'dle-stat-chips' },
+            routes.map((route) => h('span', { className: 'dle-chip', key: route.key }, `${route.key} · ${route.total}`))),
+          recent.length === 0
+            ? h('p', { className: 'dle-intro' }, '还没有记录到调用决策；跑一轮对话后再看。')
+            : h('ul', { className: 'dle-stat-list' },
+              recent.slice(0, 10).map((item, at) => h('li', { className: 'dle-stat-item', key: `${String(item.at)}-${at}` },
+                h('span', { className: 'dle-stat-time' }, clock(item.at)),
+                h('span', { className: 'dle-stat-route' }, String(item.route ?? '')),
+                h('span', null, String(item.purpose ?? '')),
+                h('span', null, `${String(item.requested ?? '-')} → ${String(item.level ?? '-')}`),
+                item.subagent === true ? h('span', { className: 'dle-chip' }, '子代理') : null))));
       };
 
       const togglePurpose = (purpose) => {
@@ -249,7 +356,25 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dle-row-label' }, '工具调用修复'),
             h('div', { className: 'dle-control' },
               h(Switch, { checked: current.repairToolCalls !== false, onChange: (next) => patch('repairToolCalls', next), label: '把漏成正文的 tool_call 块重放成真调用' }),
-              h('div', { className: 'dle-row-hint' }, '提示式工具调用的模型把调用写在正文末尾时，宿主解析器会整块漏成文字。开启后只在「块在结尾、名字可解析、本条消息无真调用」三条同时成立时改写，判定失败一律原文保留。'))),
+              h('div', { className: 'dle-row-hint' }, '提示式工具调用的模型把调用写在正文末尾时，宿主解析器会整块漏成文字。开启后只在「块在结尾、名字可解析、本条消息无真调用」三条同时成立时改写，判定失败一律原文保留。')),
+          h('div', { className: 'dle-row' },
+            h('div', { className: 'dle-row-label' }, '按模型限档'),
+            h('div', { className: 'dle-control' },
+              h('div', { className: 'dle-inline' },
+                h('span', { className: 'dle-num-label' }, '上限'),
+                h(RulesField, {
+                  value: current.modelCaps,
+                  placeholder: 'qwen/*=high, openai/*=max',
+                  onChange: (next) => patch('modelCaps', next),
+                })),
+              h('div', { className: 'dle-inline' },
+                h('span', { className: 'dle-num-label' }, '下限'),
+                h(RulesField, {
+                  value: current.modelFloors,
+                  placeholder: 'qwen/swift-*=high',
+                  onChange: (next) => patch('modelFloors', next),
+                })),
+              h('div', { className: 'dle-row-hint' }, '每条写成 provider/model=档位，* 可放在任意位置当通配。上限压住过强的档，下限抬起过弱的档；两条交叉时以上限为准，没写到的模型一律不干预。只影响自动档。'))),
           h('div', { className: 'dle-row' },
             h('div', { className: 'dle-row-label' }, '调试日志'),
             h('div', { className: 'dle-control' },
@@ -280,6 +405,13 @@ window.__ModuleLoader__.load({
                   onChange: (next) => patch('learnMaxSamples', next),
                 })),
               h('div', { className: 'dle-row-hint' }, '样本达到门槛后，对常被重发的提问上调至多一档；只作用于自动档，不覆盖手动选档、廉价调用与子代理。样本仅存本机 data 目录，删除 auto-effort-think-learn.json 即可清空。')))),
+        h('section', { className: 'dle-section' },
+          h('div', { className: 'dle-section-head' },
+            h('h3', { className: 'dle-section-title' }, '最近决策'),
+            h('p', { className: 'dle-section-hint' }, '宿主侧内存计数，每 5 秒刷新，重启即清零。显示插件实际下发的档位，不是模型声明的默认值。')),
+          h('div', { className: 'dle-row' },
+            h('div', { className: 'dle-row-label' }, '本进程'),
+            h('div', { className: 'dle-control' }, renderStats())))),
         h('div', { className: 'dle-footer' },
           h('button', { className: 'dle-btn dle-btn-primary', disabled: busy, onClick: () => void save() }, busy ? '保存中…' : '保存'),
           h('button', { className: 'dle-btn', disabled: busy, onClick: () => void reset() }, '恢复默认'),

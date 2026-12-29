@@ -19,3 +19,7 @@
         learnMaxShift: 1
         learnMaxSamples: 500
         repairToolCalls: true
+        # Per-route bounds, `provider/model=level`. Empty means every route is
+        # left alone; a ceiling wins over a crossing floor.
+        modelCaps: []
+        modelFloors: []

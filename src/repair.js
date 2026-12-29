@@ -50,6 +50,13 @@ const FN_TOKEN = '<function=';
  */
 const MARKER_PROBE = 128;
 
+/**
+ * Hard cap on a swallowed `<tool_call>` block that named a function but never
+ * closed. It exists only to keep a broken stream from holding the rest of the
+ * message forever; a real call is far shorter, so this never fires in practice.
+ */
+const MAX_XML_HOLD = 64 * 1024;
+
 const BLOCK_RE = /<tool_call>\s*<function=([^>\s]+)>([\s\S]*?)<\/function>\s*<\/tool_call>/g;
 const PARAM_RE = /<parameter=([^>\s]+)>([\s\S]*?)<\/parameter>/g;
 
@@ -377,6 +384,18 @@ export async function* repairStream(source, options) {
         // whole paragraph on screen for no benefit.
         if (state.xml.length > MARKER_PROBE && !state.xml.includes(FN_TOKEN)) {
           note('repair: released a tool_call marker that never named a function');
+          yield { type: 'text-delta', index: chunk.index, text: state.xml };
+          state.prose += state.xml;
+          state.xml = '';
+          state.mode = 'normal';
+        }
+        // A block that DID name a function but never closes has no end to wait
+        // for: the rest of the message stays invisible and the held string keeps
+        // growing. 64 KiB is past the longest tool call this plugin can
+        // legitimately see (a PTC program), so reaching it means the block is
+        // broken text — hand it back and let the normal end-of-block rules judge.
+        if (state.xml.length > MAX_XML_HOLD) {
+          note('repair: released a tool_call block that never closed');
           yield { type: 'text-delta', index: chunk.index, text: state.xml };
           state.prose += state.xml;
           state.xml = '';
