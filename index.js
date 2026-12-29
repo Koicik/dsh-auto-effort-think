@@ -237,15 +237,19 @@ export function apply(ctx, rawConfig) {
         String(options.reasoningEffort), String(options.maxTokens ?? options.maxOutputTokens ?? '-'), String(subagent), String(level),
       );
 
-      stats.record({
-        provider,
-        model,
-        purpose: options.purpose,
-        requested: options.reasoningEffort,
-        level,
-        max: options.maxTokens ?? options.maxOutputTokens,
-        subagent: subagent === true,
-      });
+      // Counting must never break a request: a thrown record would take the
+      // whole translate hook down with it, so it stays best-effort.
+      try {
+        stats.record({
+          provider,
+          model,
+          purpose: options.purpose,
+          requested: options.reasoningEffort,
+          level,
+          max: options.maxTokens ?? options.maxOutputTokens,
+          subagent: subagent === true,
+        });
+      } catch { /* statistics are optional */ }
 
       // Record a local learning sample for the main auto path only; cheap calls
       // and subagent turns are excluded. Outcome (retry/error) is filled back
