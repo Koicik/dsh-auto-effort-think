@@ -21,7 +21,7 @@
  * @module dsh-auto-effort-think/host-plugin
  */
 
-import { appendFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AUTO, classify, hasCode, resolveCallEffort, withAutoEffort } from './src/policy.js';
@@ -69,16 +69,23 @@ export function apply(ctx, rawConfig) {
     return join(home, 'profiles', profile, 'data', 'auto-effort-think-debug.log');
   };
 
-  // Diagnostic log is bounded: once it reaches the cap it is reset instead of
-  // growing without limit. Tracing is off by default, so this only acts on demand.
+  // Diagnostic log is bounded: once it reaches the cap the previous file is
+  // rotated to `.1` instead of being dropped, so the history across a restart
+  // (`armed at` markers, one boot's worth of decisions) survives. One
+  // generation is kept; older ones are overwritten by the next rotation.
+  // Tracing is off by default, so this only acts on demand.
   const MAX_LOG_BYTES = 64 * 1024;
   const appendLog = (line) => {
     const path = debugPath();
     let size = 0;
     try { size = statSync(path).size; } catch { size = 0; }
     try {
-      if (size >= MAX_LOG_BYTES) writeFileSync(path, line);
-      else appendFileSync(path, line);
+      if (size >= MAX_LOG_BYTES) {
+        try { renameSync(path, `${path}.1`); } catch { /* rotate is best effort */ }
+        writeFileSync(path, line);
+      } else {
+        appendFileSync(path, line);
+      }
     } catch {
       /* a trace must never break the turn */
     }

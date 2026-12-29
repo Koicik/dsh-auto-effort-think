@@ -21,7 +21,14 @@ window.__ModuleLoader__.load({
     /** Order right after the built-in Plugins section (15). */
     const SECTION_ORDER = 16;
 
-    const FIELDS = ['enabled', 'auxDowngrade', 'auxPurposes', 'auxLevel', 'trace', 'learnEnabled'];
+    // Every writable field of the row config. `repairToolCalls` and the four
+    // learning knobs are here too: without them the tool-call repair — the
+    // half of this plugin that runs on every reply — had no switch outside the
+    // profile patch.
+    const FIELDS = [
+      'enabled', 'auxDowngrade', 'auxPurposes', 'auxLevel', 'trace', 'learnEnabled',
+      'repairToolCalls', 'learnMinSamples', 'learnRetryRatio', 'learnMaxShift', 'learnMaxSamples',
+    ];
 
     const PURPOSES = [
       { id: 'session-title', label: '会话标题' },
@@ -52,6 +59,8 @@ window.__ModuleLoader__.load({
       .dle-control { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
       .dle-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
       .dle-select { box-sizing: border-box; width: 100%; max-width: 320px; padding: 6px 9px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; outline: none; }
+      .dle-num { box-sizing: border-box; width: 88px; padding: 5px 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; outline: none; }
+      .dle-num-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
       .dle-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
       .dle-switch input { width: 15px; height: 15px; margin: 0; accent-color: var(--dsw-alias-brand-primary); }
       .dle-footer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1); }
@@ -74,6 +83,28 @@ window.__ModuleLoader__.load({
     function Select({ value, options, onChange, disabled }) {
       return h('select', { className: 'dle-select', value: value ?? '', disabled, onChange: (event) => onChange(event.target.value) },
         options.map((option) => h('option', { key: option.value, value: option.value }, option.label)));
+    }
+
+    /** Integer/number box for the learning knobs; empty maps back to the default. */
+    function NumberField({ value, min, max, step, onChange, label }) {
+      const shown = typeof value === 'number' ? value : (value ?? '');
+      return h('label', { className: 'dle-switch' },
+        h('span', { className: 'dle-num-label' }, label),
+        h('input', {
+          className: 'dle-num',
+          type: 'number',
+          value: shown,
+          min,
+          max,
+          step: step ?? 1,
+          onChange: (event) => {
+            const raw = event.target.value.trim();
+            if (raw === '') { onChange(undefined); return; }
+            const parsed = Number(raw);
+            if (!Number.isFinite(parsed)) return;
+            onChange(parsed);
+          },
+        }));
     }
 
     function asArray(value) {
@@ -213,7 +244,12 @@ window.__ModuleLoader__.load({
                 })),
                 onChange: (next) => patch('auxLevel', next),
               }),
-              h('div', { className: 'dle-row-hint' }, '档位与本地模型对齐：off 关闭思考、low 512、high 1500、xhigh 不限。标题、压缩这类廉价调用用 off 最快。'))),
+              h('div', { className: 'dle-row-hint' }, '档位由模型自身声明，具体 token 预算在本机模型配置里（Strata 的 reasoning_budget_by_effort），插件只下发档位名。标题、压缩这类廉价调用用 off 最快。'))),
+          h('div', { className: 'dle-row' },
+            h('div', { className: 'dle-row-label' }, '工具调用修复'),
+            h('div', { className: 'dle-control' },
+              h(Switch, { checked: current.repairToolCalls !== false, onChange: (next) => patch('repairToolCalls', next), label: '把漏成正文的 tool_call 块重放成真调用' }),
+              h('div', { className: 'dle-row-hint' }, '提示式工具调用的模型把调用写在正文末尾时，宿主解析器会整块漏成文字。开启后只在「块在结尾、名字可解析、本条消息无真调用」三条同时成立时改写，判定失败一律原文保留。'))),
           h('div', { className: 'dle-row' },
             h('div', { className: 'dle-row-label' }, '调试日志'),
             h('div', { className: 'dle-control' },
@@ -222,6 +258,27 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dle-row-label' }, '本地学习'),
             h('div', { className: 'dle-control' },
               h(Switch, { checked: current.learnEnabled !== false, onChange: (next) => patch('learnEnabled', next), label: '按本机历史偏好微调档位（默认开）' }),
+              h('div', { className: 'dle-inline' },
+                h(NumberField, {
+                  value: current.learnMinSamples ?? 20,
+                  min: 0, max: 1000, step: 1, label: '生效样本数',
+                  onChange: (next) => patch('learnMinSamples', next),
+                }),
+                h(NumberField, {
+                  value: current.learnRetryRatio ?? 0.35,
+                  min: 0, max: 1, step: 0.05, label: '重发比例阈值',
+                  onChange: (next) => patch('learnRetryRatio', next),
+                }),
+                h(NumberField, {
+                  value: current.learnMaxShift ?? 1,
+                  min: 0, max: 3, step: 1, label: '最多上调档数',
+                  onChange: (next) => patch('learnMaxShift', next),
+                }),
+                h(NumberField, {
+                  value: current.learnMaxSamples ?? 500,
+                  min: 10, max: 10000, step: 10, label: '样本容量',
+                  onChange: (next) => patch('learnMaxSamples', next),
+                })),
               h('div', { className: 'dle-row-hint' }, '样本达到门槛后，对常被重发的提问上调至多一档；只作用于自动档，不覆盖手动选档、廉价调用与子代理。样本仅存本机 data 目录，删除 auto-effort-think-learn.json 即可清空。')))),
         h('div', { className: 'dle-footer' },
           h('button', { className: 'dle-btn dle-btn-primary', disabled: busy, onClick: () => void save() }, busy ? '保存中…' : '保存'),
